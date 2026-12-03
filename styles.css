@@ -174,3 +174,4 @@ pre.code{background:var(--forest);color:var(--sand);padding:14px;border-radius:1
 .day-tot{display:flex;align-items:center;gap:10px;font-weight:800}
 .tr-today td{background:var(--gold-soft)!important}
 .kpi .hint{margin-top:4px;font-size:13px}
+.tr-open td{background:var(--sand-2)!important;border-top:0}

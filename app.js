@@ -351,6 +351,31 @@ function afterPainel() {
 /* =========================================================
    CONTAS DO MÊS (a pagar)
    ========================================================= */
+/** Saldo inicial do mês: valor informado ou, se não houver, saldo final previsto do mês anterior. */
+function monthNet(ym) { return r2(sum(S.tx.filter(t => t.kind === 'receita' && ymOf(t.due) === ym)) - sum(S.tx.filter(t => t.kind === 'despesa' && ymOf(t.due) === ym))); }
+function openingFor(ym, depth = 0) {
+  S.openings = S.openings || {};
+  if (S.openings[ym] !== undefined) return { v: S.openings[ym], src: 'informado' };
+  if (depth > 36) return { v: 0, src: 'nenhum' };
+  const prev = addMonths(ym, -1), o = openingFor(prev, depth + 1);
+  if (o.src === 'nenhum') return o;
+  return { v: r2(o.v + monthNet(prev)), src: 'auto' };
+}
+function openingModal(ym) {
+  const o = openingFor(ym);
+  const m = openModal(`<h2><span>Saldo inicial · ${ymLabel(ym)}</span><button class="icon-btn" data-close>${ic('x')}</button></h2>
+    <p class="hint" style="margin-top:0">Quanto você tem na conta no começo do mês, antes dos vencimentos. Os meses seguintes usam o saldo final previsto deste mês automaticamente.</p>
+    <div class="field"><label>Saldo inicial (R$)</label><input class="input num" id="opv" inputmode="decimal" value="${o.src === 'nenhum' ? '' : moneyInput(Math.abs(o.v))}" placeholder="0,00"></div>
+    <label style="display:flex;gap:10px;align-items:center;margin-top:10px"><input type="checkbox" id="opneg" ${o.v < 0 ? 'checked' : ''} style="width:20px;height:20px"> Saldo negativo (conta no vermelho)</label>
+    ${o.src === 'auto' ? `<p class="hint">Hoje está sendo calculado do mês anterior: <b>${money(o.v)}</b>.</p>` : ''}
+    <div class="actions">${S.openings?.[ym] !== undefined ? '<button class="btn btn-ghost" data-clear style="margin-right:auto">Usar automático</button>' : ''}<button class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary" data-save>${ic('check')}Salvar</button></div>`);
+  m.querySelectorAll('[data-close]').forEach(b => b.onclick = closeModal);
+  m.querySelector('[data-save]').onclick = async () => {
+    const v = parseMoney(m.querySelector('#opv').value) * (m.querySelector('#opneg').checked ? -1 : 1);
+    S.openings = S.openings || {}; S.openings[ym] = r2(v); await save(); closeModal(); renderView(); toast('Saldo inicial salvo');
+  };
+  const cl = m.querySelector('[data-clear]'); if (cl) cl.onclick = async () => { delete S.openings[ym]; await save(); closeModal(); renderView(); };
+}
 const DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 const weekday = d => DIAS[new Date(d + 'T12:00:00').getDay()];
 function billRow(b, ym) {
@@ -383,7 +408,8 @@ function vApagar() {
   const recT = sum(rec), recOk = sum(rec.filter(t => t.paid));
   const dates = [...new Set([...bills.map(b => b.due), ...rec.map(t => t.due)])].sort();
   const billDates = [...new Set(bills.map(b => b.due))].sort(), recDates = [...new Set(rec.map(t => t.due))].sort();
-  let acc = 0;
+  const op = openingFor(ym);
+  let acc = op.v;
   const flow = dates.map(d => {
     const ent = sum(rec.filter(t => t.due === d)), sai = sum(bills.filter(b => b.due === d), b => b.total);
     acc = r2(acc + ent - sai);
@@ -398,13 +424,14 @@ function vApagar() {
     <div class="kpi forest"><div class="lbl">A pagar no mês</div><div class="val num">${money(total - pago)}</div><div class="hint" style="color:inherit;opacity:.8">de ${money(total)} · pago ${money(pago)}</div></div>
     <div class="kpi clay"><div class="lbl">Em atraso</div><div class="val num">${money(atras)}</div></div>
     <div class="kpi sand"><div class="lbl">A receber no mês</div><div class="val num" style="color:var(--ok)">${money(recT - recOk)}</div><div class="hint">de ${money(recT)} · recebido ${money(recOk)}</div></div>
-    <div class="kpi gold"><div class="lbl">Saldo do mês</div><div class="val num">${money(recT - total)}</div><div class="hint" style="color:inherit;opacity:.8">receitas − despesas</div></div>
+    <div class="kpi gold"><div class="lbl">Saldo final previsto</div><div class="val num">${money(r2(op.v + recT - total))}</div><div class="hint" style="color:inherit;opacity:.8">inicial ${money(op.v)} + receitas − despesas</div></div>
   </div>
-  <div class="card"><h3>Saldo por vencimento <span class="hint" style="font-weight:600">entradas e saídas de cada data</span></h3>
-  ${flow.length ? `<div class="tbl-wrap" style="box-shadow:none"><table class="tbl" style="min-width:560px"><thead><tr><th>Data</th><th class="r">Recebimentos</th><th class="r">Pagamentos</th><th class="r">Saldo do dia</th><th class="r">Saldo acumulado</th></tr></thead><tbody>
+  <div class="card"><h3>Saldo por vencimento <button class="btn btn-ghost btn-sm" data-act="opening" data-ym="${ym}">${ic('edit')}Saldo inicial</button></h3>
+  ${flow.length || op.src !== 'nenhum' ? `<div class="tbl-wrap" style="box-shadow:none"><table class="tbl" style="min-width:560px"><thead><tr><th>Data</th><th class="r">Recebimentos</th><th class="r">Pagamentos</th><th class="r">Saldo do dia</th><th class="r">Saldo acumulado</th></tr></thead><tbody>
+    <tr class="tr-open"><td><b>Saldo inicial</b> <span class="hint">${op.src === 'informado' ? 'informado' : op.src === 'auto' ? 'do mês anterior' : 'toque em “Saldo inicial” para informar'}</span></td><td></td><td></td><td></td><td class="r">${sg(op.v)}</td></tr>
     ${flow.map(f => `<tr class="${f.d === todayStr() ? 'tr-today' : ''}"><td><b>${fmtDate(f.d).slice(0, 5)}</b> <span class="hint">${weekday(f.d).slice(0, 3)}</span>${f.pend > 0 ? ` <span class="chip ${f.d < todayStr() ? 'late' : 'pend'}" style="font-size:11px">${f.d < todayStr() ? 'atrasado' : 'a pagar'}</span>` : ''}</td>
       <td class="r num" style="color:var(--ok)">${f.ent ? money(f.ent) : '—'}</td><td class="r num">${f.sai ? money(f.sai) : '—'}</td><td class="r">${sg(f.dia)}</td><td class="r">${sg(f.acc)}</td></tr>`).join('')}
-    </tbody><tfoot><tr><td>Total do mês</td><td class="r num">${money(recT)}</td><td class="r num">${money(total)}</td><td></td><td class="r">${sg(r2(recT - total))}</td></tr></tfoot></table></div>` : '<div class="empty">Nada vence neste mês.</div>'}
+    </tbody><tfoot><tr><td>Total do mês</td><td class="r num">${money(recT)}</td><td class="r num">${money(total)}</td><td></td><td class="r">${sg(r2(op.v + recT - total))}</td></tr></tfoot></table></div>` : '<div class="empty">Nada vence neste mês.</div>'}
   </div>
   <div class="card" style="margin-top:18px"><h3>Despesas por vencimento</h3>
   ${billDates.length ? billDates.map(d => { const bs = bills.filter(b => b.due === d); return `<div class="day">${dayHead(d, sum(bs, b => b.total), sum(bs.filter(b => !b.paid), b => b.total))}<div class="list">${bs.map(b => billRow(b, ym)).join('')}</div></div>`; }).join('') : '<div class="empty">Nenhuma conta neste mês.</div>'}
@@ -1045,6 +1072,7 @@ document.addEventListener('click', async e => {
     case 'editTx': return txModal(S.tx.find(t => t.id === id));
     case 'payTx': { const t = S.tx.find(t => t.id === id); t.paid = !t.paid; await save(); return renderView(); }
     case 'payInv': togglePaidInvoice(b.dataset.card, b.dataset.ym); await save(); return renderView();
+    case 'opening': return openingModal(b.dataset.ym);
     case 'invoice': return invoiceModal(b.dataset.card, b.dataset.ym);
     case 'clearF': UI.f = defaultFilters(); return renderView();
     case 'expTx': return exportTx(b.dataset.fmt);
