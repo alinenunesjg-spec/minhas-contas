@@ -775,7 +775,7 @@ function loadExtrato(doc, name) {
     return { i, on: true, date: parseDate(x.data), desc: String(x.descricao || '').trim(), amount: Math.abs(v), kind,
       cat: catOk ? cat.id : (S.categories.find(c => (c.kind || 'despesa') === (kind === 'receita' ? 'receita' : 'despesa') && /OUTROS|EXTRA/.test(norm(c.name))) || S.categories.find(c => (c.kind || 'despesa') === (kind === 'receita' ? 'receita' : 'despesa')) || {}).id,
       cc: ((ccName && findCc(ccName, true)) || S.costCenters[0]).id, method: METHODS[x.forma] && x.forma !== 'cartao' ? x.forma : (kind === 'receita' ? 'transferencia' : 'pix'),
-      cardFinal: String(x.cartao_final || '').trim(), invDue: parseDate(x.fatura_vencimento || '') };
+      cardFinal: String(x.cartao_final || '').trim(), invDue: parseDate(x.fatura_vencimento || ''), future: !!x.agendado || x.situacao === 'agendado', note: x.obs || '' };
   }).filter(x => x.date && x.desc && x.amount);
   if (!items.length) return toast('Nenhum lançamento encontrado no extrato.');
   const ini = doc.saldo_inicial, de = parseDate(doc.periodo?.de || '') || items[0].date;
@@ -787,6 +787,7 @@ function classifyExtrato() {
   for (const it of UI.imp.items) {
     it.match = null; it.card = null; it.invYm = null;
     if (it.kind === 'ignorar') { it.act = 'ignorar'; it.on = false; continue; }
+    if (it.kind === 'fatura' && it.future) { it.act = 'agendfat'; it.on = false; continue; }
     if (it.kind === 'fatura') {
       const c = S.cards.find(c => it.cardFinal && (c.last4 === it.cardFinal || c.holders?.some(h => h.last4 === it.cardFinal))) || (S.cards.length === 1 ? S.cards[0] : null);
       if (!c) { it.act = 'semcartao'; it.on = false; continue; }
@@ -799,27 +800,28 @@ function classifyExtrato() {
     if (dup) { it.act = 'igual'; it.on = false; continue; }
     const ex = S.tx.filter(t => !used.has(t.id) && t.kind === it.kind && !isCardTx(t) && !t.paid && Math.abs(t.amount - it.amount) < 0.005 && Math.abs(daysBetween(t.due, it.date)) <= 7)
       .sort((a, b) => Math.abs(daysBetween(a.due, it.date)) - Math.abs(daysBetween(b.due, it.date)))[0];
-    if (ex) { used.add(ex.id); it.match = ex.id; it.act = 'baixa'; } else it.act = 'novo';
+    if (ex && it.future) { used.add(ex.id); it.act = 'jalancada'; it.on = false; }
+    else if (ex) { used.add(ex.id); it.match = ex.id; it.act = 'baixa'; } else it.act = it.future ? 'agendado' : 'novo';
   }
 }
 function extratoPreview() {
   const imp = UI.imp, sel = imp.items.filter(x => x.on);
   const n = k => imp.items.filter(x => x.act === k).length;
   const ACT = { novo: ['ok', it => it.kind === 'receita' ? 'Nova (recebida)' : 'Nova (paga)'], baixa: ['pend', it => `Dar baixa: ${esc(S.tx.find(t => t.id === it.match)?.desc || '')}`],
-    fatura: ['ok', it => `Pagar fatura ${esc(cardById(it.card)?.name || '')} ${ymShort(it.invYm)}`], igual: ['', () => 'Já importado'], ignorar: ['', () => 'Ignorado'], semcartao: ['late', () => 'Cartão não encontrado'] };
+    fatura: ['ok', it => `Pagar fatura ${esc(cardById(it.card)?.name || '')} ${ymShort(it.invYm)}`], igual: ['', () => 'Já importado'], agendado: ['pend', it => it.kind === 'receita' ? 'Nova (a receber)' : 'Nova (a pagar)'], jalancada: ['', () => 'Agendada · já lançada'], agendfat: ['', () => 'Débito agendado da fatura (já está no app)'], ignorar: ['', () => 'Ignorado'], semcartao: ['late', () => 'Cartão não encontrado'] };
   const ent = sum(sel.filter(x => x.kind === 'receita')), sai = sum(sel.filter(x => x.kind !== 'receita'));
   return `<div class="card" style="margin-bottom:16px">
     <div class="grid g3"><div class="field"><label>Extrato</label><div style="padding:8px 0;font-weight:700">${esc(imp.doc.conta?.banco || imp.file)}</div></div>
       <div class="field"><label>Período</label><div style="padding:8px 0;font-weight:700">${fmtDate(parseDate(imp.doc.periodo?.de || '')) || '—'} a ${fmtDate(parseDate(imp.doc.periodo?.ate || '')) || '—'}</div></div>
       <div class="field"><label>Selecionado</label><div style="padding:8px 0;font-weight:700"><span style="color:var(--ok)">+${money(ent)}</span> · <span style="color:var(--clay)">−${money(sai)}</span></div></div></div>
-    <div class="hint">${n('novo')} novo(s) · ${n('baixa')} baixa(s) em contas já lançadas · ${n('fatura')} fatura(s) a marcar como paga · ${n('igual')} já importado(s)</div>
+    <div class="hint">${n('novo')} novo(s) · ${n('agendado')} agendado(s) a pagar · ${n('baixa')} baixa(s) em contas já lançadas · ${n('fatura')} fatura(s) a marcar como paga · ${n('igual')} já importado(s)</div>
     ${imp.opening !== null ? `<label style="display:flex;gap:10px;align-items:center;margin-top:10px"><input type="checkbox" id="extOpen" ${imp.useOpening ? 'checked' : ''} style="width:20px;height:20px"> Usar o saldo anterior do extrato (<b class="num">${money(imp.opening)}</b>) como saldo inicial de ${ymLabel(imp.openYm)}</label>` : ''}
   </div>
   <div class="tbl-wrap"><table class="tbl"><thead><tr><th><input type="checkbox" id="impAll" ${sel.length === imp.items.length ? 'checked' : ''}></th><th>Data</th><th>Descrição</th><th>Categoria</th><th>Centro de custo</th><th class="r">Valor</th><th>O que será feito</th></tr></thead><tbody>
-  ${imp.items.map(x => { const [c, f] = ACT[x.act]; const isMov = x.kind === 'despesa' || x.kind === 'receita'; return `<tr><td><input type="checkbox" data-ion="${x.i}" ${x.on ? 'checked' : ''} ${['igual', 'semcartao'].includes(x.act) ? 'disabled' : ''}></td><td class="num">${fmtDate(x.date)}</td><td><b>${esc(x.desc)}</b><div class="hint">${TIPO_EXT[x.kind]}${isMov ? ' · ' + METHODS[x.method] : ''}</div></td>
-    <td>${isMov && x.act === 'novo' ? `<select class="input" data-icat="${x.i}" style="min-height:38px;padding:4px 8px">${catOptions(x.cat, x.kind)}</select>` : '—'}</td>
-    <td>${isMov && x.act !== 'igual' ? `<select class="input" data-icc="${x.i}" style="min-height:38px;padding:4px 8px;min-width:100px">${ccOptions(x.cc)}</select>` : '—'}</td>
-    <td class="r num"><b style="color:${x.kind === 'receita' ? 'var(--ok)' : 'inherit'}">${x.kind === 'receita' ? '+' : '−'}${money(x.amount)}</b>${x.act === 'fatura' && Math.abs(x.invTotal - x.amount) > 0.005 ? `<div class="hint">fatura: ${money(x.invTotal)}</div>` : ''}</td>
+  ${imp.items.map(x => { const [c, f] = ACT[x.act]; const isMov = x.kind === 'despesa' || x.kind === 'receita'; return `<tr><td><input type="checkbox" data-ion="${x.i}" ${x.on ? 'checked' : ''} ${['igual', 'semcartao', 'jalancada', 'agendfat'].includes(x.act) ? 'disabled' : ''}></td><td class="num">${fmtDate(x.date)}</td><td><b>${esc(x.desc)}</b><div class="hint">${TIPO_EXT[x.kind]}${isMov ? ' · ' + METHODS[x.method] : ''}${x.future ? ' · <b>agendado</b>' : ''}</div></td>
+    <td>${isMov && ['novo', 'agendado'].includes(x.act) ? `<select class="input" data-icat="${x.i}" style="min-height:38px;padding:4px 8px">${catOptions(x.cat, x.kind)}</select>` : '—'}</td>
+    <td>${isMov && !['igual', 'jalancada'].includes(x.act) ? `<select class="input" data-icc="${x.i}" style="min-height:38px;padding:4px 8px;min-width:100px">${ccOptions(x.cc)}</select>` : '—'}</td>
+    <td class="r num"><b style="color:${x.kind === 'receita' ? 'var(--ok)' : 'inherit'}">${x.kind === 'receita' ? '+' : '−'}${money(x.amount)}</b>${x.note ? `<div class="hint">${esc(x.note)}</div>` : ''}${x.act === 'fatura' && Math.abs(x.invTotal - x.amount) > 0.005 ? `<div class="hint">fatura: ${money(x.invTotal)}</div>` : ''}</td>
     <td><span class="chip ${c}" style="white-space:normal">${f(x)}</span></td></tr>`; }).join('')}
   </tbody></table></div>
   <div class="actions" style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px"><button class="btn btn-ghost" data-act="impCancel">Cancelar</button><button class="btn btn-primary" data-act="impGo" ${sel.length || imp.useOpening ? '' : 'disabled'}>${ic('check')}Importar ${sel.length} movimento(s)</button></div>`;
@@ -827,7 +829,8 @@ function extratoPreview() {
 async function doImportExtrato() {
   const imp = UI.imp; let n = 0, bx = 0, fx = 0;
   for (const it of imp.items.filter(x => x.on)) {
-    if (it.act === 'novo') { S.tx.push({ id: uid(), kind: it.kind, desc: it.desc, amount: it.amount, date: it.date, due: it.date, cat: it.cat, cc: it.cc, method: it.method, card: '', holder: '', inst: 1, insts: 1, group: '', paid: true, paidOn: it.date, notes: '', src: 'extrato' }); n++; }
+    if (it.act === 'agendado') { S.tx.push({ id: uid(), kind: it.kind, desc: it.desc, amount: it.amount, date: it.date, due: it.date, cat: it.cat, cc: it.cc, method: it.method, card: '', holder: '', inst: 1, insts: 1, group: '', paid: false, notes: 'Agendado no extrato', src: 'extrato' }); n++; }
+    else if (it.act === 'novo') { S.tx.push({ id: uid(), kind: it.kind, desc: it.desc, amount: it.amount, date: it.date, due: it.date, cat: it.cat, cc: it.cc, method: it.method, card: '', holder: '', inst: 1, insts: 1, group: '', paid: true, paidOn: it.date, notes: '', src: 'extrato' }); n++; }
     else if (it.act === 'baixa') { const t = S.tx.find(t => t.id === it.match); if (t) { t.paid = true; t.paidOn = it.date; t.cc = it.cc; bx++; } }
     else if (it.act === 'fatura') { S.invoices[invKey(it.card, it.invYm)] = it.date; fx++; }
   }
