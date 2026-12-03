@@ -183,3 +183,9 @@ pre.code{background:var(--forest);color:var(--sand);padding:14px;border-radius:1
 .kpi{cursor:pointer}
 @media (max-width:1000px){.eye-fab{bottom:96px;right:14px}}
 @media (max-width:560px){.eye-fab span{display:none}.eye-fab{padding:14px}}
+
+/* sincronização */
+.sync-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#B9B0A2;flex:none}
+.sync-dot.ok{background:#3FB37F}.sync-dot.run{background:var(--gold)}.sync-dot.offline,.sync-dot.senha{background:#D9B26F}.sync-dot.token,.sync-dot.erro{background:var(--clay)}
+.side-sync{display:flex;align-items:center;gap:8px;padding:8px 14px;color:rgba(242,230,214,.7)!important;font-size:12px;cursor:pointer}
+@media (max-width:1000px){.side-sync{display:none}}

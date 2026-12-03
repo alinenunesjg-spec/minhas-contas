@@ -110,6 +110,7 @@ function defaultData() {
 }
 function defaultCostCenters() { return [['Eu', '#0F3D3A'], ['Irmã', '#E0745E'], ['Mãe', '#F4B13B']].map(([name, color], i) => ({ id: 'cc' + i + uid(), name, color })); }
 function migrate() {
+  S.openings = S.openings || {}; S.invoices = S.invoices || {};
   if (!S.costCenters || !S.costCenters.length) S.costCenters = defaultCostCenters();
   const ids = new Set(S.costCenters.map(c => c.id));
   S.tx.forEach(t => { if (!ids.has(t.cc)) t.cc = S.costCenters[0].id; });
@@ -117,7 +118,7 @@ function migrate() {
 function defaultFilters() { return { mode: 'mes', month: UI.month, from: dayIn(addMonths(UI.month, -1), 1), to: todayStr(), kind: 'despesa', cat: '', cc: '', method: '', card: '', holder: '', status: '', parc: '', q: '' }; }
 
 async function save() {
-  try { await DB.set('data', await encryptObj(KEY, S)); }
+  try { stampChanges(); await DB.set('data', await encryptObj(KEY, S)); scheduleSync(); }
   catch (e) { console.error(e); toast('Erro ao salvar os dados!'); }
 }
 
@@ -264,8 +265,8 @@ function renderLock(setup) {
     }
   };
 }
-function lock() { S = null; KEY = null; UI.f = null; UI.imp = null; renderLock(false); }
-function enterApp() { migrate(); UI.hide = S.settings.hideOnOpen !== false; lastAct = Date.now(); UI.month = ymOf(todayStr()); UI.f = defaultFilters(); renderShell(); }
+function lock() { clearTimeout(syncTimer); snap = null; S = null; KEY = null; UI.f = null; UI.imp = null; renderLock(false); }
+function enterApp() { migrate(); snap = null; stampChanges(); setSync(S.settings.sync?.token ? 'run' : 'off'); scheduleSync(600); UI.hide = S.settings.hideOnOpen !== false; lastAct = Date.now(); UI.month = ymOf(todayStr()); UI.f = defaultFilters(); renderShell(); }
 setInterval(() => { if (S && S.settings.autoLock > 0 && Date.now() - lastAct > S.settings.autoLock * 60000) lock(); }, 10000);
 ['pointerdown', 'keydown', 'scroll', 'touchstart'].forEach(ev => addEventListener(ev, () => { lastAct = Date.now(); }, { passive: true }));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && S && S.settings.hideOnOpen !== false && !UI.hide) { UI.hide = true; renderView(); } });
@@ -282,6 +283,7 @@ function renderShell() {
       ${NAV.map(([v, i, l]) => `<button class="nav" data-nav="${v}">${ic(i)}<span>${l}</span></button>`).join('')}
       <div class="spacer"></div>
       <button class="nav" data-act="lock">${ic('lock')}<span>Bloquear</span></button>
+      <div class="side-sync hint" data-nav="config"><span class="sync-dot" id="sideDot"></span><span id="sideSync"></span></div>
     </aside>
     <main class="main" id="view"></main></div>
     <button class="eye-fab" id="eyeFab" data-act="toggleHide" aria-label="Mostrar ou ocultar valores"></button>`;
@@ -1020,6 +1022,190 @@ function exportTx(fmt) {
 }
 
 /* =========================================================
+   SINCRONIZAÇÃO (repositório privado no GitHub)
+   O arquivo enviado é o mesmo do backup: dados criptografados
+   com a senha. Cada registro tem um carimbo de alteração para
+   juntar mudanças feitas em aparelhos diferentes.
+   ========================================================= */
+const SYNC_COLS = ['tx', 'cards', 'categories', 'costCenters'];
+const SYNC_MAPS = ['invoices', 'openings'];
+const SYNC_FILE = 'dados-minhas-contas.json';
+let snap = null, syncing = false, syncAgain = false, syncTimer = null;
+const SYNC = { status: 'off', at: 0, msg: '' };
+
+function syncKeys(X) {
+  const cur = {};
+  for (const c of SYNC_COLS) for (const it of (X[c] || [])) cur[c + ':' + it.id] = JSON.stringify(it);
+  for (const m of SYNC_MAPS) for (const [k, v] of Object.entries(X[m] || {})) cur[m + ':' + k] = JSON.stringify(v);
+  for (const [k, v] of Object.entries(X.settings || {})) if (k !== 'lastBackup') cur['settings:' + k] = JSON.stringify(v);
+  return cur;
+}
+/** Marca com a hora atual o que mudou desde a última gravação. */
+function stampChanges() {
+  S.st = S.st || {}; S.del = S.del || {};
+  const cur = syncKeys(S), now = Date.now();
+  if (snap) {
+    for (const [k, v] of Object.entries(cur)) if (snap[k] !== v) { S.st[k] = now; delete S.del[k]; }
+    for (const k of Object.keys(snap)) if (!(k in cur)) { S.del[k] = now; delete S.st[k]; }
+  }
+  snap = cur;
+}
+/** Junta duas versões: em cada registro vence a alteração mais recente. */
+function mergeData(A, B) {
+  const tA = k => (A.st || {})[k] || 0, tB = k => (B.st || {})[k] || 0;
+  const dA = k => (A.del || {})[k] || 0, dB = k => (B.del || {})[k] || 0;
+  const R = JSON.parse(JSON.stringify(A)); R.st = { ...(A.st || {}) }; R.del = { ...(A.del || {}) };
+  for (const [k, t] of Object.entries(B.st || {})) if (!(R.st[k] >= t)) R.st[k] = t;
+  for (const [k, t] of Object.entries(B.del || {})) if (!(R.del[k] >= t)) R.del[k] = t;
+  const pick = (k, a, b) => {
+    let v = a === undefined ? b : b === undefined ? a : (tB(k) > tA(k) ? b : a);
+    const vt = v === a ? tA(k) : tB(k), dt = Math.max(dA(k), dB(k));
+    if (a === undefined && dA(k) >= tB(k) && dA(k)) v = undefined;
+    if (b === undefined && dB(k) >= tA(k) && dB(k)) v = undefined;
+    if (v !== undefined && dt && dt >= vt) v = undefined;
+    return v;
+  };
+  for (const c of SYNC_COLS) {
+    const am = new Map((A[c] || []).map(x => [x.id, x])), bm = new Map((B[c] || []).map(x => [x.id, x]));
+    const ids = [...am.keys(), ...[...bm.keys()].filter(id => !am.has(id))];
+    R[c] = ids.map(id => pick(c + ':' + id, am.get(id), bm.get(id))).filter(Boolean).map(x => JSON.parse(JSON.stringify(x)));
+  }
+  for (const m of SYNC_MAPS) {
+    const a = A[m] || {}, b = B[m] || {}; R[m] = {};
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) { const v = pick(m + ':' + k, a[k], b[k]); if (v !== undefined) R[m][k] = v; }
+  }
+  const sa = A.settings || {}, sb = B.settings || {}; R.settings = { ...sa };
+  for (const k of Object.keys(sb)) if (k !== 'lastBackup' && tB('settings:' + k) > tA('settings:' + k)) R.settings[k] = sb[k];
+  // categorias/centros com o mesmo nome criados em aparelhos diferentes viram um só
+  for (const [c, f] of [['categories', 'cat'], ['costCenters', 'cc']]) {
+    const seen = new Map(), remap = {};
+    R[c] = R[c].filter(x => { const key = norm(x.name) + '|' + (x.kind || ''); if (seen.has(key)) { remap[x.id] = seen.get(key); return false; } seen.set(key, x.id); return true; });
+    if (Object.keys(remap).length) R.tx.forEach(t => { if (remap[t[f]]) t[f] = remap[t[f]]; });
+  }
+  return R;
+}
+const hashStr = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + s.length; };
+const isFresh = X => !X.tx.length && !X.cards.length;
+
+async function gh(method, body, raw) {
+  const c = S.settings.sync;
+  const r = await fetch(`https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/${SYNC_FILE}${method === 'GET' ? '?t=' + Date.now() : ''}`, {
+    method, cache: 'no-store', body: body ? JSON.stringify(body) : undefined,
+    headers: { Authorization: 'Bearer ' + c.token, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', ...(body ? { 'Content-Type': 'application/json' } : {}) }
+  });
+  if (method === 'GET' && r.status === 404) return null;
+  if (!r.ok) { const e = new Error('GitHub ' + r.status); e.status = r.status; throw e; }
+  return raw ? r.text() : r.json();
+}
+async function ghRead() {
+  const j = await gh('GET'); if (!j) return null;
+  const text = j.content && j.encoding === 'base64' ? TD.decode(unb64(j.content.replace(/\s/g, ''))) : await gh('GET', null, true);
+  return { sha: j.sha, doc: JSON.parse(text) };
+}
+function askPassword(msg) {
+  return new Promise(res => {
+    const m = openModal(`<h2>Senha de outro aparelho</h2><p>${msg}</p><div class="field"><label>Senha</label><input class="input" type="password" id="apw"></div>
+      <div class="actions"><button class="btn btn-ghost" data-x>Agora não</button><button class="btn btn-primary" data-ok>Continuar</button></div>`);
+    m.querySelector('[data-x]').onclick = () => { closeModal(); res(null); };
+    m.querySelector('[data-ok]').onclick = () => { const v = m.querySelector('#apw').value; closeModal(); res(v); };
+  });
+}
+/** Abre os dados da nuvem; se a senha for diferente, pede a senha e passa a usá-la. */
+async function decryptRemote(doc) {
+  if (doc.meta.salt === META.salt && doc.meta.iter === META.iter) return decryptObj(KEY, doc.data);
+  const pass = await askPassword('Os dados da nuvem usam a senha de outro aparelho (ou ela foi alterada lá). Digite essa senha para sincronizar. Ela passa a valer também aqui.');
+  if (!pass) return null;
+  try {
+    const k = await deriveKey(pass, doc.meta.salt, doc.meta.iter), d = await decryptObj(k, doc.data);
+    META = doc.meta; KEY = k; await DB.set('meta', META); return d;
+  } catch { toast('Senha incorreta'); return null; }
+}
+function setSync(status, msg = '') {
+  SYNC.status = status; SYNC.msg = msg; if (status === 'ok') SYNC.at = Date.now();
+  const el = $('#syncInfo'); if (el) el.innerHTML = syncLabel();
+  const dot = $('#syncDot'); if (dot) dot.className = 'sync-dot ' + status;
+  const sd = $('#sideDot'), sl = $('#sideSync'); if (sd && sl) { const on = !!S?.settings?.sync?.token; sd.className = 'sync-dot ' + (on ? status : 'off'); sl.textContent = on ? ({ ok: 'Sincronizado', run: 'Sincronizando…', offline: 'Offline', senha: 'Aguardando senha', token: 'Erro no token', erro: 'Erro ao sincronizar' }[status] || '') : ''; }
+}
+function syncLabel() {
+  const t = SYNC.at ? new Date(SYNC.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
+  return ({ off: 'Desligada', run: 'Sincronizando…', ok: `Sincronizado às ${t}`, offline: 'Sem internet: envia quando voltar', token: 'Token sem acesso: confira o token e o repositório', senha: 'Aguardando a senha do outro aparelho', erro: 'Erro ao sincronizar: ' + SYNC.msg }[SYNC.status]) || '';
+}
+function scheduleSync(ms = 4000) { if (!S?.settings?.sync?.token) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), ms); }
+async function syncNow() {
+  if (!S || !S.settings.sync?.token) return setSync('off');
+  if (syncing) { syncAgain = true; return; }
+  syncing = true; setSync('run');
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const st = (await DB.get('syncState')) || {};
+      const remote = await ghRead(); if (!S) return;
+      let need = true;
+      if (remote) {
+        if (remote.sha !== st.sha) {
+          const rS = await decryptRemote(remote.doc); if (!S) return;
+          if (!rS) return setSync('senha');
+          const before = JSON.stringify(S);
+          if (!st.sha && isFresh(S)) { const keep = S.settings.sync; S = rS; S.settings.sync = keep; }
+          else S = mergeData(S, rS);
+          migrate(); snap = null; stampChanges();
+          if (JSON.stringify(S) !== before) { await DB.set('data', await encryptObj(KEY, S)); renderView(); }
+          need = JSON.stringify(S) !== JSON.stringify(rS);
+        } else need = hashStr(JSON.stringify(S)) !== st.hash;
+      }
+      if (!need) { await DB.set('syncState', { sha: remote.sha, hash: hashStr(JSON.stringify(S)) }); break; }
+      const doc = { formato: 'minhas-contas/backup', versao: 1, criado: new Date().toISOString(), meta: META, data: await encryptObj(KEY, S) };
+      try {
+        const res = await gh('PUT', { message: 'Sincronização ' + new Date().toLocaleString('pt-BR'), content: b64(TE.encode(JSON.stringify(doc))), ...(remote ? { sha: remote.sha } : {}) });
+        await DB.set('syncState', { sha: res.content.sha, hash: hashStr(JSON.stringify(S)) });
+        break;
+      } catch (e) { if (e.status === 409 || e.status === 422) continue; throw e; }
+    }
+    setSync('ok');
+  } catch (e) {
+    console.error(e);
+    setSync(!navigator.onLine || e instanceof TypeError ? 'offline' : (e.status === 401 || e.status === 403 || e.status === 404) ? 'token' : 'erro', e.message);
+  } finally { syncing = false; if (syncAgain) { syncAgain = false; scheduleSync(800); } }
+}
+addEventListener('online', () => scheduleSync(300));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(300); });
+
+function syncCard() {
+  const c = S.settings.sync || {};
+  return `<div class="card"><h3>Sincronização entre aparelhos <span class="sync-dot ${c.token ? SYNC.status : 'off'}" id="syncDot"></span></h3>
+    ${c.token ? `<p style="margin-top:0">Ligada com <b>${esc(c.owner)}/${esc(c.repo)}</b></p><p class="hint" id="syncInfo">${syncLabel()}</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn btn-primary" data-act="syncNow">${ic('check')}Sincronizar agora</button><button class="btn btn-ghost" data-act="syncSetup">Alterar</button><button class="btn btn-ghost" data-act="syncOff" style="color:var(--clay)">Desligar</button></div>`
+    : `<p class="hint" style="margin-top:0">Use os mesmos dados no tablet e no computador. Os dados vão criptografados com a sua senha para um repositório <b>privado</b> no seu GitHub.</p><button class="btn btn-primary" data-act="syncSetup">Ligar sincronização</button>`}
+  </div>`;
+}
+function syncSetupModal() {
+  const c = S.settings.sync || {};
+  const m = openModal(`<h2><span>Ligar sincronização</span><button class="icon-btn" data-close>${ic('x')}</button></h2>
+    <ol style="margin:0 0 16px;padding-left:20px;line-height:1.6" class="hint">
+      <li>No GitHub, crie um repositório <b>Private</b> chamado <b>minhas-contas-dados</b>.</li>
+      <li>Crie um token em <b>github.com/settings/personal-access-tokens/new</b>: em <i>Repository access</i> escolha <i>Only select repositories</i> → minhas-contas-dados; em <i>Permissions → Contents</i> escolha <b>Read and write</b>.</li>
+      <li>Cole o token abaixo. Faça isso nos dois aparelhos com os mesmos dados.</li></ol>
+    <div class="grid g2"><div class="field"><label>Usuário do GitHub</label><input class="input" id="sOwner" value="${esc(c.owner || 'alinenunesjg-spec')}" autocapitalize="off"></div>
+    <div class="field"><label>Repositório privado</label><input class="input" id="sRepo" value="${esc(c.repo || 'minhas-contas-dados')}" autocapitalize="off"></div>
+    <div class="field span2"><label>Token</label><input class="input" id="sToken" type="password" value="${esc(c.token || '')}" placeholder="github_pat_…" autocapitalize="off" autocomplete="off"></div></div>
+    <div class="lock-err" id="sErr"></div>
+    <div class="actions"><button class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary" data-save>${ic('check')}Conectar</button></div>`);
+  m.querySelectorAll('[data-close]').forEach(b => b.onclick = closeModal);
+  m.querySelector('[data-save]').onclick = async () => {
+    const cfg = { owner: m.querySelector('#sOwner').value.trim(), repo: m.querySelector('#sRepo').value.trim(), token: m.querySelector('#sToken').value.trim() };
+    const err = m.querySelector('#sErr'); if (!cfg.owner || !cfg.repo || !cfg.token) return err.textContent = 'Preencha os três campos.';
+    const old = S.settings.sync; S.settings.sync = cfg; err.textContent = 'Testando acesso…';
+    try {
+      const r = await fetch(`https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`, { headers: { Authorization: 'Bearer ' + cfg.token, Accept: 'application/vnd.github+json' } });
+      if (r.status === 401) throw new Error('Token inválido ou expirado.');
+      if (r.status === 404 || r.status === 403) throw new Error('O token não tem acesso a esse repositório. Confira o nome e as permissões.');
+      if (!r.ok) throw new Error('GitHub respondeu ' + r.status);
+      const info = await r.json(); if (!info.private) throw new Error('Esse repositório é público. Use um repositório Private.');
+    } catch (e) { S.settings.sync = old; return err.textContent = e instanceof TypeError ? 'Sem conexão com o GitHub.' : e.message; }
+    await DB.set('syncState', {}); await save(); closeModal(); renderView(); toast('Sincronização ligada'); syncNow();
+  };
+}
+
+/* =========================================================
    AJUSTES
    ========================================================= */
 function vConfig() {
@@ -1039,8 +1225,9 @@ function vConfig() {
         <label style="display:flex;gap:10px;align-items:center;margin-top:14px"><input type="checkbox" id="hideOnOpen" ${S.settings.hideOnOpen !== false ? 'checked' : ''} style="width:22px;height:22px"> Abrir com os valores ocultos (privacidade)</label>
         <button class="btn btn-ghost" data-act="chPass" style="margin-top:12px">${ic('lock')}Alterar senha</button>
       </div>
+      ${syncCard()}
       <div class="card"><h3>Backup</h3>
-        <p class="hint" style="margin-top:0">Os dados ficam <b>somente neste tablet</b>. Faça backup com frequência e guarde o arquivo no Drive ou e-mail. Ele vai criptografado e só abre com a sua senha.</p>
+        <p class="hint" style="margin-top:0">${S.settings.sync?.token ? 'Os dados também estão no seu repositório privado (sincronização).' : 'Os dados ficam <b>somente neste aparelho</b>.'} Faça backup com frequência e guarde o arquivo no Drive ou e-mail. Ele vai criptografado e só abre com a sua senha.</p>
         <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn btn-primary" data-act="backup">${ic('dl')}Fazer backup</button><label class="btn btn-ghost">${ic('up')}Restaurar backup<input type="file" id="restoreFile" accept=".json,application/json" hidden></label></div>
         ${S.settings.lastBackup ? `<p class="hint">Último backup: ${fmtDate(S.settings.lastBackup)}</p>` : ''}
       </div>
@@ -1110,7 +1297,7 @@ function passModal() {
     const meta = { v: 1, salt: b64(crypto.getRandomValues(new Uint8Array(16))), iter: PBKDF2_ITER };
     const k = await deriveKey(p1, meta.salt, meta.iter);
     await DB.set('data', await encryptObj(k, S)); await DB.set('meta', meta);
-    META = meta; KEY = k; closeModal(); toast('Senha alterada');
+    META = meta; KEY = k; closeModal(); toast('Senha alterada'); scheduleSync(500);
   };
 }
 function download(name, text, type = 'application/json') {
@@ -1133,7 +1320,7 @@ async function doRestore(file) {
       const k = await deriveKey(m.querySelector('#rp').value, b.meta.salt, b.meta.iter);
       const data = await decryptObj(k, b.data);
       await DB.set('meta', b.meta); await DB.set('data', b.data);
-      META = b.meta; KEY = k; S = data; migrate(); closeModal(); renderView(); toast('Backup restaurado. Use a senha do backup a partir de agora.');
+      META = b.meta; KEY = k; const keep = S.settings.sync; S = data; if (keep) S.settings.sync = keep; migrate(); snap = null; stampChanges(); await DB.set('syncState', {}); closeModal(); scheduleSync(500); renderView(); toast('Backup restaurado. Use a senha do backup a partir de agora.');
     } catch { m.querySelector('#re').textContent = 'Senha incorreta para este backup.'; }
   };
 }
@@ -1167,6 +1354,9 @@ document.addEventListener('click', async e => {
     case 'impPaste': { const v = $('#impText').value.trim(); if (!v) return toast('Cole o texto primeiro'); return importText(v, 'dados colados'); }
     case 'impCancel': UI.imp = null; return renderView();
     case 'impGo': return UI.imp.type === 'extrato' ? doImportExtrato() : doImport();
+    case 'syncSetup': return syncSetupModal();
+    case 'syncNow': return syncNow();
+    case 'syncOff': if (!await confirmBox('Desligar a sincronização neste aparelho? Os dados continuam aqui e na nuvem.', 'Desligar', false)) return; delete S.settings.sync; await save(); setSync('off'); return renderView();
     case 'newCc': return ccModal();
     case 'editCc': return ccModal(S.costCenters.find(c => c.id === id));
     case 'newCat': return catModal();
