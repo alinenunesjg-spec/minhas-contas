@@ -351,38 +351,69 @@ function afterPainel() {
 /* =========================================================
    CONTAS DO MÊS (a pagar)
    ========================================================= */
-function vApagar() {
-  const ym = UI.month, bills = billsOf(ym);
-  const total = sum(bills, b => b.total), pago = sum(bills.filter(b => b.paid), b => b.total), atras = sum(bills.filter(b => b.st === 'atrasado'), b => b.total);
-  const rec = S.tx.filter(t => t.kind === 'receita' && ymOf(t.due) === ym).sort((a, b) => a.due.localeCompare(b.due));
-  return `
-  <div class="top"><div><h1>Contas do mês</h1><div class="sub">Tudo que vence em ${ymLabel(ym)}</div></div>
-    <div style="display:flex;gap:10px;flex-wrap:wrap">${monthNav()}<button class="btn btn-gold" data-act="newTx" data-kind="despesa">${ic('plus')}Nova conta</button></div></div>
-  <div class="kpis">
-    <div class="kpi forest"><div class="lbl">Total do mês</div><div class="val num">${money(total)}</div></div>
-    <div class="kpi sand"><div class="lbl">Pago</div><div class="val num">${money(pago)}</div></div>
-    <div class="kpi gold"><div class="lbl">A pagar</div><div class="val num">${money(total - pago)}</div></div>
-    <div class="kpi clay"><div class="lbl">Em atraso</div><div class="val num">${money(atras)}</div></div>
-  </div>
-  <div class="card"><h3>Despesas</h3><div class="list">
-  ${bills.length ? bills.map(b => b.type === 'fatura' ? `
+const DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+const weekday = d => DIAS[new Date(d + 'T12:00:00').getDay()];
+function billRow(b, ym) {
+  return b.type === 'fatura' ? `
     <div class="row"><div style="width:12px;height:40px;border-radius:6px;background:${b.card.color || '#0F3D3A'}"></div>
-      <div class="grow"><div class="t">Fatura ${esc(b.card.name)}</div><div class="s">Vence ${fmtDate(b.due)} · ${b.items.length} lançamento(s)</div></div>
+      <div class="grow"><div class="t">Fatura ${esc(b.card.name)}</div><div class="s">${b.items.length} lançamento(s)</div></div>
       <div class="amt num">${money(b.total)}</div>${statusChip(b.st)}
       <button class="btn btn-ghost btn-sm" data-act="invoice" data-card="${b.card.id}" data-ym="${ym}">${ic('eye')}Ver</button>
       <button class="btn ${b.paid ? 'btn-ghost' : 'btn-primary'} btn-sm" data-act="payInv" data-card="${b.card.id}" data-ym="${ym}">${b.paid ? 'Desfazer' : ic('check') + 'Paga'}</button></div>` : `
     <div class="row"><div style="width:12px;height:40px;border-radius:6px;background:${catById(b.tx.cat).color}"></div>
-      <div class="grow"><div class="t">${esc(b.tx.desc)}${parcChip(b.tx)}</div><div class="s">Vence ${fmtDate(b.due)} · ${METHODS[b.tx.method] || ''} · ${esc(catById(b.tx.cat).name)}</div></div>${ccChip(b.tx.cc)}
+      <div class="grow"><div class="t">${esc(b.tx.desc)}${parcChip(b.tx)}</div><div class="s">${METHODS[b.tx.method] || ''} · ${esc(catById(b.tx.cat).name)}</div></div>${ccChip(b.tx.cc)}
       <div class="amt num">${money(b.total)}</div>${statusChip(b.st)}
       <button class="icon-btn" data-act="editTx" data-id="${b.tx.id}" aria-label="Editar">${ic('edit')}</button>
-      <button class="btn ${b.paid ? 'btn-ghost' : 'btn-primary'} btn-sm" data-act="payTx" data-id="${b.tx.id}">${b.paid ? 'Desfazer' : ic('check') + 'Paga'}</button></div>`).join('') : '<div class="empty">Nenhuma conta neste mês.</div>'}
-  </div></div>
+      <button class="btn ${b.paid ? 'btn-ghost' : 'btn-primary'} btn-sm" data-act="payTx" data-id="${b.tx.id}">${b.paid ? 'Desfazer' : ic('check') + 'Paga'}</button></div>`;
+}
+function recRow(t) {
+  return `<div class="row"><div style="width:12px;height:40px;border-radius:6px;background:var(--ok)"></div><div class="grow"><div class="t">${esc(t.desc)}</div><div class="s">${esc(catById(t.cat).name)}</div></div>${ccChip(t.cc)}<div class="amt inc num">${money(t.amount)}</div>${statusChip(statusOf(t), 'receita')}
+    <button class="icon-btn" data-act="editTx" data-id="${t.id}">${ic('edit')}</button><button class="btn ${t.paid ? 'btn-ghost' : 'btn-primary'} btn-sm" data-act="payTx" data-id="${t.id}">${t.paid ? 'Desfazer' : ic('check') + 'Recebida'}</button></div>`;
+}
+/** Cabeçalho de um dia: data, dia da semana, total e quanto falta. */
+function dayHead(d, total, falta, receita) {
+  const hoje = d === todayStr(), venc = d < todayStr() && falta > 0;
+  return `<div class="day-head ${hoje ? 'today' : ''}"><div><b>${fmtDate(d).slice(0, 5)}</b> <span class="hint">${weekday(d)}${hoje ? ' · hoje' : ''}</span></div>
+    <div class="day-tot"><span class="num">${money(total)}</span>${falta > 0 ? `<span class="chip ${venc ? 'late' : 'pend'}">${receita ? 'falta receber' : 'falta pagar'} ${money(falta)}</span>` : `<span class="chip ok">${receita ? 'recebido' : 'pago'}</span>`}</div></div>`;
+}
+function vApagar() {
+  const ym = UI.month, bills = billsOf(ym);
+  const total = sum(bills, b => b.total), pago = sum(bills.filter(b => b.paid), b => b.total), atras = sum(bills.filter(b => b.st === 'atrasado'), b => b.total);
+  const rec = S.tx.filter(t => t.kind === 'receita' && ymOf(t.due) === ym).sort((a, b) => a.due.localeCompare(b.due));
+  const recT = sum(rec), recOk = sum(rec.filter(t => t.paid));
+  const dates = [...new Set([...bills.map(b => b.due), ...rec.map(t => t.due)])].sort();
+  const billDates = [...new Set(bills.map(b => b.due))].sort(), recDates = [...new Set(rec.map(t => t.due))].sort();
+  let acc = 0;
+  const flow = dates.map(d => {
+    const ent = sum(rec.filter(t => t.due === d)), sai = sum(bills.filter(b => b.due === d), b => b.total);
+    acc = r2(acc + ent - sai);
+    const pend = sum(bills.filter(b => b.due === d && !b.paid), b => b.total);
+    return { d, ent, sai, dia: r2(ent - sai), acc, pend };
+  });
+  const sg = v => `<b class="num" style="color:${v < 0 ? 'var(--clay)' : v > 0 ? 'var(--ok)' : 'inherit'}">${money(v)}</b>`;
+  return `
+  <div class="top"><div><h1>Contas do mês</h1><div class="sub">Tudo que vence em ${ymLabel(ym)}</div></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">${monthNav()}<button class="btn btn-gold" data-act="newTx" data-kind="despesa">${ic('plus')}Nova conta</button></div></div>
+  <div class="kpis">
+    <div class="kpi forest"><div class="lbl">A pagar no mês</div><div class="val num">${money(total - pago)}</div><div class="hint" style="color:inherit;opacity:.8">de ${money(total)} · pago ${money(pago)}</div></div>
+    <div class="kpi clay"><div class="lbl">Em atraso</div><div class="val num">${money(atras)}</div></div>
+    <div class="kpi sand"><div class="lbl">A receber no mês</div><div class="val num" style="color:var(--ok)">${money(recT - recOk)}</div><div class="hint">de ${money(recT)} · recebido ${money(recOk)}</div></div>
+    <div class="kpi gold"><div class="lbl">Saldo do mês</div><div class="val num">${money(recT - total)}</div><div class="hint" style="color:inherit;opacity:.8">receitas − despesas</div></div>
+  </div>
+  <div class="card"><h3>Saldo por vencimento <span class="hint" style="font-weight:600">entradas e saídas de cada data</span></h3>
+  ${flow.length ? `<div class="tbl-wrap" style="box-shadow:none"><table class="tbl" style="min-width:560px"><thead><tr><th>Data</th><th class="r">Recebimentos</th><th class="r">Pagamentos</th><th class="r">Saldo do dia</th><th class="r">Saldo acumulado</th></tr></thead><tbody>
+    ${flow.map(f => `<tr class="${f.d === todayStr() ? 'tr-today' : ''}"><td><b>${fmtDate(f.d).slice(0, 5)}</b> <span class="hint">${weekday(f.d).slice(0, 3)}</span>${f.pend > 0 ? ` <span class="chip ${f.d < todayStr() ? 'late' : 'pend'}" style="font-size:11px">${f.d < todayStr() ? 'atrasado' : 'a pagar'}</span>` : ''}</td>
+      <td class="r num" style="color:var(--ok)">${f.ent ? money(f.ent) : '—'}</td><td class="r num">${f.sai ? money(f.sai) : '—'}</td><td class="r">${sg(f.dia)}</td><td class="r">${sg(f.acc)}</td></tr>`).join('')}
+    </tbody><tfoot><tr><td>Total do mês</td><td class="r num">${money(recT)}</td><td class="r num">${money(total)}</td><td></td><td class="r">${sg(r2(recT - total))}</td></tr></tfoot></table></div>` : '<div class="empty">Nada vence neste mês.</div>'}
+  </div>
+  <div class="card" style="margin-top:18px"><h3>Despesas por vencimento</h3>
+  ${billDates.length ? billDates.map(d => { const bs = bills.filter(b => b.due === d); return `<div class="day">${dayHead(d, sum(bs, b => b.total), sum(bs.filter(b => !b.paid), b => b.total))}<div class="list">${bs.map(b => billRow(b, ym)).join('')}</div></div>`; }).join('') : '<div class="empty">Nenhuma conta neste mês.</div>'}
+  </div>
+  <div class="card" style="margin-top:18px"><h3>Recebimentos por data <button class="btn btn-ghost btn-sm" data-act="newTx" data-kind="receita">${ic('plus')}Nova receita</button></h3>
+  ${recDates.length ? recDates.map(d => { const rs = rec.filter(t => t.due === d); return `<div class="day">${dayHead(d, sum(rs), sum(rs.filter(t => !t.paid)), true)}<div class="list">${rs.map(recRow).join('')}</div></div>`; }).join('') : '<div class="empty">Nenhuma receita lançada.</div>'}
+  </div>
   <div class="card" style="margin-top:18px"><h3>Por centro de custo <span class="hint" style="font-weight:600">quem gastou × quem depositou</span></h3>
-    ${ccSummaryTable(ccSummary(S.tx.filter(t => t.kind === 'despesa' && ymOf(t.due) === ym), rec))}</div>
-  <div class="card" style="margin-top:18px"><h3>Receitas <button class="btn btn-ghost btn-sm" data-act="newTx" data-kind="receita">${ic('plus')}Nova receita</button></h3><div class="list">
-  ${rec.length ? rec.map(t => `<div class="row"><div class="grow"><div class="t">${esc(t.desc)}</div><div class="s">${fmtDate(t.due)} · ${esc(catById(t.cat).name)}</div></div>${ccChip(t.cc)}<div class="amt inc num">${money(t.amount)}</div>${statusChip(statusOf(t), 'receita')}
-    <button class="icon-btn" data-act="editTx" data-id="${t.id}">${ic('edit')}</button><button class="btn ${t.paid ? 'btn-ghost' : 'btn-primary'} btn-sm" data-act="payTx" data-id="${t.id}">${t.paid ? 'Desfazer' : ic('check') + 'Recebida'}</button></div>`).join('') : '<div class="empty">Nenhuma receita lançada.</div>'}
-  </div></div>`;
+    ${ccSummaryTable(ccSummary(S.tx.filter(t => t.kind === 'despesa' && ymOf(t.due) === ym), rec))}</div>`;
 }
 
 function invoiceModal(cardId, ym) {
