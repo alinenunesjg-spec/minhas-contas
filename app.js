@@ -642,10 +642,15 @@ function vImportar() {
   <div class="top"><div><h1>Importar fatura</h1><div class="sub">Arquivo gerado pelo Claude (.json) ou planilha (.csv)</div></div></div>
   ${!imp ? `
   <div class="cols">
-    <label class="drop" id="drop"><input type="file" id="impFile" accept=".json,.csv,.txt,application/json,text/csv" hidden>
+    <label class="drop" id="drop"><input type="file" id="impFile" accept=".json,.csv,.txt,.pdf,application/json,text/csv,application/pdf" hidden>
       <div style="color:var(--forest);margin-bottom:10px"><svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC.up}</svg></div>
       <h3 style="color:var(--forest);font-size:20px;justify-content:center">Toque para escolher o arquivo</h3>
       <p class="hint">Você confere tudo antes de confirmar a importação.</p></label>
+    <div class="card"><h3>Ou cole os dados da fatura</h3>
+      <p class="hint" style="margin-top:0">Copie o texto que o Claude te mandou no chat (começa com <b>{</b>) e cole aqui.</p>
+      <textarea class="input" id="impText" rows="6" placeholder='{"formato": "minhas-contas/fatura", ...}' style="font-family:monospace;font-size:13px"></textarea>
+      <button class="btn btn-primary" data-act="impPaste" style="margin-top:10px">${ic('check')}Ler dados colados</button>
+    </div>
     <div class="card"><h3>Como funciona</h3>
       <ol style="margin:0;padding-left:20px;line-height:1.7">
         <li>Envie o PDF, foto ou print da fatura para o Claude no chat.</li>
@@ -665,7 +670,13 @@ function findCat(name) {
 const outrosId = () => (S.categories.find(c => norm(c.name) === 'OUTROS') || S.categories[0]).id;
 
 async function handleImportFile(file) {
-  const text = await file.text();
+  if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf')
+    return openModal(`<h2>PDF não é importado direto</h2><p>Envie este PDF para o Claude no chat. Ele devolve os dados prontos; aí é só colar em <b>“Ou cole os dados da fatura”</b> ou escolher o arquivo .json.</p><div class="actions"><button class="btn btn-primary" onclick="closeModal()">Entendi</button></div>`);
+  return importText(await file.text(), file.name);
+}
+async function importText(text, name) {
+  const file = { name };
+  text = text.replace(/```[a-z]*/gi, '').replace(/[\u201C\u201D]/g, '"').trim();
   let doc;
   try {
     if (/^\s*[\[{]/.test(text)) doc = JSON.parse(text);
@@ -1010,6 +1021,7 @@ document.addEventListener('click', async e => {
     case 'newCard': return cardModal();
     case 'editCard': return cardModal(cardById(id));
     case 'csvModel': return download('modelo-importacao.csv', '\uFEFFdata;descricao;valor;categoria;portador;parcela;parcelas;centro_custo;vencimento\n28/11/2026;Loja Exemplo;52,68;Vestuário;Titular;1;3;Mãe;07/12/2026\n', 'text/csv');
+    case 'impPaste': { const v = $('#impText').value.trim(); if (!v) return toast('Cole o texto primeiro'); return importText(v, 'dados colados'); }
     case 'impCancel': UI.imp = null; return renderView();
     case 'impGo': return doImport();
     case 'newCc': return ccModal();
