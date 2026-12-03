@@ -1401,5 +1401,10 @@ document.addEventListener('drop', e => { if (e.target.closest?.('#drop')) { e.pr
   try { await DB.open(); META = await DB.get('meta'); }
   catch (e) { $('#root').innerHTML = `<div class="lock"><div class="lock-card"><h1>Erro</h1><p>Não foi possível abrir o armazenamento do navegador: ${esc(e.message)}</p></div></div>`; return; }
   renderLock(!META);
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    const hadSW = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+    // versão nova instalada: recarrega sozinho se ainda estiver na tela de senha; senão avisa
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadSW) return; if (!S) location.reload(); else toast('App atualizado: bloqueie e abra de novo para usar a versão nova'); });
+  }
 })();
