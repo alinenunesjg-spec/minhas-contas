@@ -9,7 +9,7 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-const money = v => BRL.format(v || 0);
+const money = v => (UI.hide && !UI.exporting) ? 'R$ •••••' : BRL.format(v || 0);
 const r2 = v => Math.round((v || 0) * 100) / 100;
 const sum = (arr, f = x => x.amount) => r2(arr.reduce((a, x) => a + (f(x) || 0), 0));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -55,7 +55,8 @@ const IC = {
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   l: '<path d="M15 6l-6 6 6 6"/>', r: '<path d="M9 6l6 6-6 6"/>',
   check: '<path d="M5 12l5 5L20 7"/>', dl: '<path d="M12 4v12M6 10l6 6 6-6"/><path d="M4 20h16"/>',
-  x: '<path d="M6 6l12 12M18 6L6 18"/>', eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  eyeoff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3 3.6M6.6 6.6C3.8 8.4 2 12 2 12s4 7 10 7c1.7 0 3.2-.5 4.5-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>', eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   wallet: '<path d="M3 7a2 2 0 0 1 2-2h13v4"/><rect x="3" y="7" width="18" height="13" rx="2"/><circle cx="16" cy="13.5" r="1.3"/>'
 };
 const ic = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
@@ -264,9 +265,10 @@ function renderLock(setup) {
   };
 }
 function lock() { S = null; KEY = null; UI.f = null; UI.imp = null; renderLock(false); }
-function enterApp() { migrate(); lastAct = Date.now(); UI.month = ymOf(todayStr()); UI.f = defaultFilters(); renderShell(); }
+function enterApp() { migrate(); UI.hide = S.settings.hideOnOpen !== false; lastAct = Date.now(); UI.month = ymOf(todayStr()); UI.f = defaultFilters(); renderShell(); }
 setInterval(() => { if (S && S.settings.autoLock > 0 && Date.now() - lastAct > S.settings.autoLock * 60000) lock(); }, 10000);
 ['pointerdown', 'keydown', 'scroll', 'touchstart'].forEach(ev => addEventListener(ev, () => { lastAct = Date.now(); }, { passive: true }));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && S && S.settings.hideOnOpen !== false && !UI.hide) { UI.hide = true; renderView(); } });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S && S.settings.autoLock > 0 && Date.now() - lastAct > S.settings.autoLock * 60000) lock(); });
 
 /* =========================================================
@@ -281,7 +283,8 @@ function renderShell() {
       <div class="spacer"></div>
       <button class="nav" data-act="lock">${ic('lock')}<span>Bloquear</span></button>
     </aside>
-    <main class="main" id="view"></main></div>`;
+    <main class="main" id="view"></main></div>
+    <button class="eye-fab" id="eyeFab" data-act="toggleHide" aria-label="Mostrar ou ocultar valores"></button>`;
   renderView();
 }
 function go(v) { UI.view = v; renderView(); scrollTo(0, 0); }
@@ -289,6 +292,7 @@ function renderView() {
   if (!S) return;
   killCharts();
   document.querySelectorAll('.nav[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === UI.view));
+  const fab = $('#eyeFab'); if (fab) { fab.innerHTML = ic(UI.hide ? 'eye' : 'eyeoff') + `<span>${UI.hide ? 'Mostrar valores' : 'Ocultar'}</span>`; fab.classList.toggle('on', !UI.hide); }
   const fn = { painel: vPainel, apagar: vApagar, lanc: vLanc, cartoes: vCartoes, importar: vImportar, relatorios: vRelatorios, config: vConfig }[UI.view];
   $('#view').innerHTML = fn();
   ({ painel: afterPainel, relatorios: afterRelatorios, lanc: renderTxTable }[UI.view] || (() => { }))();
@@ -1032,6 +1036,7 @@ function vConfig() {
       </div>
       <div class="card"><h3>Segurança</h3>
         <div class="field"><label>Bloquear automaticamente após</label><select class="input" id="autoLock">${[[1, '1 minuto'], [3, '3 minutos'], [5, '5 minutos'], [10, '10 minutos'], [15, '15 minutos'], [0, 'Nunca']].map(([v, l]) => `<option value="${v}" ${S.settings.autoLock === v ? 'selected' : ''}>${l} sem uso</option>`).join('')}</select></div>
+        <label style="display:flex;gap:10px;align-items:center;margin-top:14px"><input type="checkbox" id="hideOnOpen" ${S.settings.hideOnOpen !== false ? 'checked' : ''} style="width:22px;height:22px"> Abrir com os valores ocultos (privacidade)</label>
         <button class="btn btn-ghost" data-act="chPass" style="margin-top:12px">${ic('lock')}Alterar senha</button>
       </div>
       <div class="card"><h3>Backup</h3>
@@ -1137,6 +1142,7 @@ async function doRestore(file) {
    EVENTOS GLOBAIS
    ========================================================= */
 document.addEventListener('click', async e => {
+  if (S && UI.hide && e.target.closest('.kpi, .day-tot, .cc .tot')) { UI.hide = false; return renderView(); }
   const nav = e.target.closest('[data-nav]'); if (nav && S) { closeModal(); return go(nav.dataset.nav); }
   const fm = e.target.closest('[data-fmode]'); if (fm) { UI.f.mode = fm.dataset.fmode; return renderView(); }
   const rt = e.target.closest('[data-rtab]'); if (rt) { UI.rep.tab = rt.dataset.rtab; return renderView(); }
@@ -1144,6 +1150,7 @@ document.addEventListener('click', async e => {
   const a = b.dataset.act, id = b.dataset.id;
   switch (a) {
     case 'lock': return lock();
+    case 'toggleHide': UI.hide = !UI.hide; return renderView();
     case 'month': UI.month = addMonths(UI.month, +b.dataset.d); UI.f.month = UI.month; return renderView();
     case 'newTx': return txModal(null, b.dataset.kind);
     case 'editTx': return txModal(S.tx.find(t => t.id === id));
@@ -1152,8 +1159,8 @@ document.addEventListener('click', async e => {
     case 'opening': return openingModal(b.dataset.ym);
     case 'invoice': return invoiceModal(b.dataset.card, b.dataset.ym);
     case 'clearF': UI.f = defaultFilters(); return renderView();
-    case 'expTx': return exportTx(b.dataset.fmt);
-    case 'expRep': { const D = reportData(); return exportTable(D, b.dataset.fmt, 'relatorio-' + UI.rep.tab + '-' + todayStr()); }
+    case 'expTx': UI.exporting = true; try { return exportTx(b.dataset.fmt); } finally { UI.exporting = false; }
+    case 'expRep': UI.exporting = true; try { const D = reportData(); return exportTable(D, b.dataset.fmt, 'relatorio-' + UI.rep.tab + '-' + todayStr()); } finally { UI.exporting = false; }
     case 'newCard': return cardModal();
     case 'editCard': return cardModal(cardById(id));
     case 'csvModel': return download('modelo-importacao.csv', '\uFEFFdata;descricao;valor;categoria;portador;parcela;parcelas;centro_custo;vencimento\n28/11/2026;Loja Exemplo;52,68;Vestuário;Titular;1;3;Mãe;07/12/2026\n', 'text/csv');
@@ -1177,6 +1184,7 @@ document.addEventListener('change', async e => {
   if (t.dataset.rf) { UI.rep[t.dataset.rf] = t.value || UI.rep[t.dataset.rf]; return renderView(); }
   if (t.id === 'impFile' && t.files[0]) return handleImportFile(t.files[0]);
   if (t.id === 'restoreFile' && t.files[0]) return doRestore(t.files[0]);
+  if (t.id === 'hideOnOpen') { S.settings.hideOnOpen = t.checked; await save(); return toast(t.checked ? 'Valores começarão ocultos' : 'Valores começarão visíveis'); }
   if (t.id === 'autoLock') { S.settings.autoLock = +t.value; await save(); return toast('Preferência salva'); }
   if (t.id === 'impCard') { UI.imp.cardId = t.value; classifyImport(); return renderView(); }
   if (t.id === 'impPaid') { UI.imp.markPaid = t.checked; return renderView(); }

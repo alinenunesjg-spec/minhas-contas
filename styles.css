@@ -175,3 +175,11 @@ pre.code{background:var(--forest);color:var(--sand);padding:14px;border-radius:1
 .tr-today td{background:var(--gold-soft)!important}
 .kpi .hint{margin-top:4px;font-size:13px}
 .tr-open td{background:var(--sand-2)!important;border-top:0}
+
+/* modo privacidade */
+.eye-fab{position:fixed;right:20px;bottom:24px;z-index:45;display:flex;align-items:center;gap:8px;border:0;border-radius:999px;padding:12px 18px;background:var(--gold);color:var(--forest);font-weight:800;box-shadow:0 8px 24px rgba(15,61,58,.25);cursor:pointer}
+.eye-fab svg{width:22px;height:22px}
+.eye-fab.on{background:var(--forest);color:var(--sand)}
+.kpi{cursor:pointer}
+@media (max-width:1000px){.eye-fab{bottom:96px;right:14px}}
+@media (max-width:560px){.eye-fab span{display:none}.eye-fab{padding:14px}}
