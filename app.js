@@ -272,7 +272,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 /* =========================================================
    SHELL / NAVEGAÇÃO
    ========================================================= */
-const NAV = [['painel', 'home', 'Painel'], ['apagar', 'cal', 'Contas do mês'], ['lanc', 'list', 'Lançamentos'], ['cartoes', 'card', 'Cartões'], ['importar', 'up', 'Importar fatura'], ['relatorios', 'chart', 'Relatórios'], ['config', 'gear', 'Ajustes']];
+const NAV = [['painel', 'home', 'Painel'], ['apagar', 'cal', 'Contas do mês'], ['lanc', 'list', 'Lançamentos'], ['cartoes', 'card', 'Cartões'], ['importar', 'up', 'Importar'], ['relatorios', 'chart', 'Relatórios'], ['config', 'gear', 'Ajustes']];
 function renderShell() {
   $('#root').innerHTML = `<div class="app">
     <aside class="side">
@@ -381,18 +381,18 @@ const weekday = d => DIAS[new Date(d + 'T12:00:00').getDay()];
 function billRow(b, ym) {
   return b.type === 'fatura' ? `
     <div class="row"><div style="width:12px;height:40px;border-radius:6px;background:${b.card.color || '#0F3D3A'}"></div>
-      <div class="grow"><div class="t">Fatura ${esc(b.card.name)}</div><div class="s">${b.items.length} lançamento(s)</div></div>
+      <div class="grow"><div class="t">Fatura ${esc(b.card.name)}</div><div class="s">${b.items.length} lançamento(s)${b.paid && /^\d{4}-/.test(S.invoices[invKey(b.card.id, ym)]) ? ' · paga em ' + fmtDate(S.invoices[invKey(b.card.id, ym)]) : ''}</div></div>
       <div class="amt num">${money(b.total)}</div>${statusChip(b.st)}
       <button class="btn btn-ghost btn-sm" data-act="invoice" data-card="${b.card.id}" data-ym="${ym}">${ic('eye')}Ver</button>
       <button class="btn ${b.paid ? 'btn-ghost' : 'btn-primary'} btn-sm" data-act="payInv" data-card="${b.card.id}" data-ym="${ym}">${b.paid ? 'Desfazer' : ic('check') + 'Paga'}</button></div>` : `
     <div class="row"><div style="width:12px;height:40px;border-radius:6px;background:${catById(b.tx.cat).color}"></div>
-      <div class="grow"><div class="t">${esc(b.tx.desc)}${parcChip(b.tx)}</div><div class="s">${METHODS[b.tx.method] || ''} · ${esc(catById(b.tx.cat).name)}</div></div>${ccChip(b.tx.cc)}
+      <div class="grow"><div class="t">${esc(b.tx.desc)}${parcChip(b.tx)}</div><div class="s">${METHODS[b.tx.method] || ''} · ${esc(catById(b.tx.cat).name)}${b.tx.paidOn ? ' · pago em ' + fmtDate(b.tx.paidOn) : ''}</div></div>${ccChip(b.tx.cc)}
       <div class="amt num">${money(b.total)}</div>${statusChip(b.st)}
       <button class="icon-btn" data-act="editTx" data-id="${b.tx.id}" aria-label="Editar">${ic('edit')}</button>
       <button class="btn ${b.paid ? 'btn-ghost' : 'btn-primary'} btn-sm" data-act="payTx" data-id="${b.tx.id}">${b.paid ? 'Desfazer' : ic('check') + 'Paga'}</button></div>`;
 }
 function recRow(t) {
-  return `<div class="row"><div style="width:12px;height:40px;border-radius:6px;background:var(--ok)"></div><div class="grow"><div class="t">${esc(t.desc)}</div><div class="s">${esc(catById(t.cat).name)}</div></div>${ccChip(t.cc)}<div class="amt inc num">${money(t.amount)}</div>${statusChip(statusOf(t), 'receita')}
+  return `<div class="row"><div style="width:12px;height:40px;border-radius:6px;background:var(--ok)"></div><div class="grow"><div class="t">${esc(t.desc)}</div><div class="s">${esc(catById(t.cat).name)}${t.paidOn ? ' · recebido em ' + fmtDate(t.paidOn) : ''}</div></div>${ccChip(t.cc)}<div class="amt inc num">${money(t.amount)}</div>${statusChip(statusOf(t), 'receita')}
     <button class="icon-btn" data-act="editTx" data-id="${t.id}">${ic('edit')}</button><button class="btn ${t.paid ? 'btn-ghost' : 'btn-primary'} btn-sm" data-act="payTx" data-id="${t.id}">${t.paid ? 'Desfazer' : ic('check') + 'Recebida'}</button></div>`;
 }
 /** Cabeçalho de um dia: data, dia da semana, total e quanto falta. */
@@ -697,7 +697,7 @@ function cardModal(c) {
 function vImportar() {
   const imp = UI.imp;
   return `
-  <div class="top"><div><h1>Importar fatura</h1><div class="sub">Arquivo gerado pelo Claude (.json) ou planilha (.csv)</div></div></div>
+  <div class="top"><div><h1>Importar fatura ou extrato</h1><div class="sub">Dados gerados pelo Claude a partir do PDF, ou planilha (.csv)</div></div></div>
   ${!imp ? `
   <div class="cols">
     <label class="drop" id="drop"><input type="file" id="impFile" accept=".json,.csv,.txt,.pdf,application/json,text/csv,application/pdf" hidden>
@@ -711,15 +711,16 @@ function vImportar() {
     </div>
     <div class="card"><h3>Como funciona</h3>
       <ol style="margin:0;padding-left:20px;line-height:1.7">
-        <li>Envie o PDF, foto ou print da fatura para o Claude no chat.</li>
+        <li>Envie o PDF, foto ou print da <b>fatura do cartão</b> ou do <b>extrato da conta</b> para o Claude no chat.</li>
         <li>Ele devolve um arquivo <b>.json</b> com lançamentos, categorias, adicionais e parcelas futuras.</li>
         <li>Importe aqui. O cartão é reconhecido pelo final; se não existir, é criado.</li>
         <li>Parcelas que já existem não são duplicadas: elas são atualizadas.</li>
+        <li>No extrato, contas já lançadas recebem baixa, pagamentos de fatura marcam a fatura como paga e nada é duplicado.</li>
       </ol>
       <p class="hint" style="margin-top:14px">Também aceita CSV com as colunas:<br><code>data;descricao;valor;categoria;portador;parcela;parcelas;centro_custo;vencimento</code></p>
       <button class="btn btn-ghost btn-sm" data-act="csvModel">${ic('dl')}Baixar modelo CSV</button>
     </div>
-  </div>` : importPreview()}`;
+  </div>` : (imp.type === 'extrato' ? extratoPreview() : importPreview())}`;
 }
 function findCat(name) {
   const n = norm(name); if (!n) return null;
@@ -740,6 +741,7 @@ async function importText(text, name) {
     if (/^\s*[\[{]/.test(text)) doc = JSON.parse(text);
     else doc = parseCsv(text);
   } catch (e) { return toast('Não consegui ler o arquivo: ' + e.message); }
+  if (doc.formato === 'minhas-contas/extrato') return loadExtrato(doc, file.name);
   const items = (doc.lancamentos || doc.items || []).map((x, i) => {
     const date = parseDate(x.data || x.date), insts = Math.max(1, +(x.parcelas || x.totalParcelas || 1)), inst = Math.max(1, +(x.parcela || 1));
     const cat = findCat(x.categoria);
@@ -760,6 +762,78 @@ function parseCsv(text) {
   const split = l => { const out = []; let cur = '', q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === sep && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map(s => s.trim()); };
   const head = split(lines[0]).map(h => norm(h).toLowerCase());
   return { lancamentos: lines.slice(1).map(l => { const v = split(l), o = {}; head.forEach((h, i) => o[h] = v[i]); return o; }) };
+}
+/* ---------- extrato bancário ---------- */
+const daysBetween = (a, b) => Math.round((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 864e5);
+const TIPO_EXT = { despesa: 'Despesa', receita: 'Receita', fatura: 'Pagamento de fatura', ignorar: 'Ignorar' };
+function loadExtrato(doc, name) {
+  const items = (doc.lancamentos || []).map((x, i) => {
+    const v = parseMoney(x.valor), cat = findCat(x.categoria), ccName = x.centro_custo ?? '';
+    let kind = x.tipo || (v < 0 ? 'despesa' : 'receita');
+    if (!TIPO_EXT[kind]) kind = v < 0 ? 'despesa' : 'receita';
+    const catOk = cat && (cat.kind || 'despesa') === (kind === 'receita' ? 'receita' : 'despesa');
+    return { i, on: true, date: parseDate(x.data), desc: String(x.descricao || '').trim(), amount: Math.abs(v), kind,
+      cat: catOk ? cat.id : (S.categories.find(c => (c.kind || 'despesa') === (kind === 'receita' ? 'receita' : 'despesa') && /OUTROS|EXTRA/.test(norm(c.name))) || S.categories.find(c => (c.kind || 'despesa') === (kind === 'receita' ? 'receita' : 'despesa')) || {}).id,
+      cc: ((ccName && findCc(ccName, true)) || S.costCenters[0]).id, method: METHODS[x.forma] && x.forma !== 'cartao' ? x.forma : (kind === 'receita' ? 'transferencia' : 'pix'),
+      cardFinal: String(x.cartao_final || '').trim(), invDue: parseDate(x.fatura_vencimento || '') };
+  }).filter(x => x.date && x.desc && x.amount);
+  if (!items.length) return toast('Nenhum lançamento encontrado no extrato.');
+  const ini = doc.saldo_inicial, de = parseDate(doc.periodo?.de || '') || items[0].date;
+  UI.imp = { type: 'extrato', file: name, doc, items, opening: ini !== undefined && ini !== null ? parseMoney(ini) : null, openYm: ymOf(de), useOpening: ini !== undefined && ini !== null && de.slice(8) === '01' };
+  classifyExtrato(); renderView();
+}
+function classifyExtrato() {
+  const used = new Set();
+  for (const it of UI.imp.items) {
+    it.match = null; it.card = null; it.invYm = null;
+    if (it.kind === 'ignorar') { it.act = 'ignorar'; it.on = false; continue; }
+    if (it.kind === 'fatura') {
+      const c = S.cards.find(c => it.cardFinal && (c.last4 === it.cardFinal || c.holders?.some(h => h.last4 === it.cardFinal))) || (S.cards.length === 1 ? S.cards[0] : null);
+      if (!c) { it.act = 'semcartao'; it.on = false; continue; }
+      it.card = c.id;
+      it.invYm = it.invDue ? ymOf(it.invDue) : [-1, 0, 1].map(k => addMonths(ymOf(it.date), k)).find(m => Math.abs(daysBetween(dayIn(m, c.dueDay), it.date)) <= 12) || ymOf(invoiceDue(c, it.date));
+      it.invTotal = sum(S.tx.filter(t => t.card === c.id && t.method === 'cartao' && ymOf(t.due) === it.invYm));
+      it.act = S.invoices[invKey(c.id, it.invYm)] ? 'igual' : 'fatura'; it.on = it.act === 'fatura'; continue;
+    }
+    const dup = S.tx.find(t => (t.src === 'extrato' && t.date === it.date && keyDesc(t.desc) === keyDesc(it.desc) || t.paidOn === it.date && t.kind === it.kind && !isCardTx(t)) && Math.abs(t.amount - it.amount) < 0.005);
+    if (dup) { it.act = 'igual'; it.on = false; continue; }
+    const ex = S.tx.filter(t => !used.has(t.id) && t.kind === it.kind && !isCardTx(t) && !t.paid && Math.abs(t.amount - it.amount) < 0.005 && Math.abs(daysBetween(t.due, it.date)) <= 7)
+      .sort((a, b) => Math.abs(daysBetween(a.due, it.date)) - Math.abs(daysBetween(b.due, it.date)))[0];
+    if (ex) { used.add(ex.id); it.match = ex.id; it.act = 'baixa'; } else it.act = 'novo';
+  }
+}
+function extratoPreview() {
+  const imp = UI.imp, sel = imp.items.filter(x => x.on);
+  const n = k => imp.items.filter(x => x.act === k).length;
+  const ACT = { novo: ['ok', it => it.kind === 'receita' ? 'Nova (recebida)' : 'Nova (paga)'], baixa: ['pend', it => `Dar baixa: ${esc(S.tx.find(t => t.id === it.match)?.desc || '')}`],
+    fatura: ['ok', it => `Pagar fatura ${esc(cardById(it.card)?.name || '')} ${ymShort(it.invYm)}`], igual: ['', () => 'Já importado'], ignorar: ['', () => 'Ignorado'], semcartao: ['late', () => 'Cartão não encontrado'] };
+  const ent = sum(sel.filter(x => x.kind === 'receita')), sai = sum(sel.filter(x => x.kind !== 'receita'));
+  return `<div class="card" style="margin-bottom:16px">
+    <div class="grid g3"><div class="field"><label>Extrato</label><div style="padding:8px 0;font-weight:700">${esc(imp.doc.conta?.banco || imp.file)}</div></div>
+      <div class="field"><label>Período</label><div style="padding:8px 0;font-weight:700">${fmtDate(parseDate(imp.doc.periodo?.de || '')) || '—'} a ${fmtDate(parseDate(imp.doc.periodo?.ate || '')) || '—'}</div></div>
+      <div class="field"><label>Selecionado</label><div style="padding:8px 0;font-weight:700"><span style="color:var(--ok)">+${money(ent)}</span> · <span style="color:var(--clay)">−${money(sai)}</span></div></div></div>
+    <div class="hint">${n('novo')} novo(s) · ${n('baixa')} baixa(s) em contas já lançadas · ${n('fatura')} fatura(s) a marcar como paga · ${n('igual')} já importado(s)</div>
+    ${imp.opening !== null ? `<label style="display:flex;gap:10px;align-items:center;margin-top:10px"><input type="checkbox" id="extOpen" ${imp.useOpening ? 'checked' : ''} style="width:20px;height:20px"> Usar o saldo anterior do extrato (<b class="num">${money(imp.opening)}</b>) como saldo inicial de ${ymLabel(imp.openYm)}</label>` : ''}
+  </div>
+  <div class="tbl-wrap"><table class="tbl"><thead><tr><th><input type="checkbox" id="impAll" ${sel.length === imp.items.length ? 'checked' : ''}></th><th>Data</th><th>Descrição</th><th>Categoria</th><th>Centro de custo</th><th class="r">Valor</th><th>O que será feito</th></tr></thead><tbody>
+  ${imp.items.map(x => { const [c, f] = ACT[x.act]; const isMov = x.kind === 'despesa' || x.kind === 'receita'; return `<tr><td><input type="checkbox" data-ion="${x.i}" ${x.on ? 'checked' : ''} ${['igual', 'semcartao'].includes(x.act) ? 'disabled' : ''}></td><td class="num">${fmtDate(x.date)}</td><td><b>${esc(x.desc)}</b><div class="hint">${TIPO_EXT[x.kind]}${isMov ? ' · ' + METHODS[x.method] : ''}</div></td>
+    <td>${isMov && x.act === 'novo' ? `<select class="input" data-icat="${x.i}" style="min-height:38px;padding:4px 8px">${catOptions(x.cat, x.kind)}</select>` : '—'}</td>
+    <td>${isMov && x.act !== 'igual' ? `<select class="input" data-icc="${x.i}" style="min-height:38px;padding:4px 8px;min-width:100px">${ccOptions(x.cc)}</select>` : '—'}</td>
+    <td class="r num"><b style="color:${x.kind === 'receita' ? 'var(--ok)' : 'inherit'}">${x.kind === 'receita' ? '+' : '−'}${money(x.amount)}</b>${x.act === 'fatura' && Math.abs(x.invTotal - x.amount) > 0.005 ? `<div class="hint">fatura: ${money(x.invTotal)}</div>` : ''}</td>
+    <td><span class="chip ${c}" style="white-space:normal">${f(x)}</span></td></tr>`; }).join('')}
+  </tbody></table></div>
+  <div class="actions" style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px"><button class="btn btn-ghost" data-act="impCancel">Cancelar</button><button class="btn btn-primary" data-act="impGo" ${sel.length || imp.useOpening ? '' : 'disabled'}>${ic('check')}Importar ${sel.length} movimento(s)</button></div>`;
+}
+async function doImportExtrato() {
+  const imp = UI.imp; let n = 0, bx = 0, fx = 0;
+  for (const it of imp.items.filter(x => x.on)) {
+    if (it.act === 'novo') { S.tx.push({ id: uid(), kind: it.kind, desc: it.desc, amount: it.amount, date: it.date, due: it.date, cat: it.cat, cc: it.cc, method: it.method, card: '', holder: '', inst: 1, insts: 1, group: '', paid: true, paidOn: it.date, notes: '', src: 'extrato' }); n++; }
+    else if (it.act === 'baixa') { const t = S.tx.find(t => t.id === it.match); if (t) { t.paid = true; t.paidOn = it.date; t.cc = it.cc; bx++; } }
+    else if (it.act === 'fatura') { S.invoices[invKey(it.card, it.invYm)] = it.date; fx++; }
+  }
+  if (imp.useOpening && imp.opening !== null) { S.openings = S.openings || {}; S.openings[imp.openYm] = imp.opening; }
+  await save(); UI.imp = null; UI.month = imp.openYm;
+  toast(`Extrato importado: ${n} novo(s), ${bx} baixa(s), ${fx} fatura(s) paga(s)`); go('apagar');
 }
 function importCard() { return UI.imp.cardId === '__new' ? null : cardById(UI.imp.cardId); }
 function txKey(cardId, date, desc, inst, insts) { return [cardId, date, keyDesc(desc), inst, insts].join('|'); }
@@ -1070,7 +1144,7 @@ document.addEventListener('click', async e => {
     case 'month': UI.month = addMonths(UI.month, +b.dataset.d); UI.f.month = UI.month; return renderView();
     case 'newTx': return txModal(null, b.dataset.kind);
     case 'editTx': return txModal(S.tx.find(t => t.id === id));
-    case 'payTx': { const t = S.tx.find(t => t.id === id); t.paid = !t.paid; await save(); return renderView(); }
+    case 'payTx': { const t = S.tx.find(t => t.id === id); t.paid = !t.paid; t.paidOn = t.paid ? todayStr() : undefined; await save(); return renderView(); }
     case 'payInv': togglePaidInvoice(b.dataset.card, b.dataset.ym); await save(); return renderView();
     case 'opening': return openingModal(b.dataset.ym);
     case 'invoice': return invoiceModal(b.dataset.card, b.dataset.ym);
@@ -1082,7 +1156,7 @@ document.addEventListener('click', async e => {
     case 'csvModel': return download('modelo-importacao.csv', '\uFEFFdata;descricao;valor;categoria;portador;parcela;parcelas;centro_custo;vencimento\n28/11/2026;Loja Exemplo;52,68;Vestuário;Titular;1;3;Mãe;07/12/2026\n', 'text/csv');
     case 'impPaste': { const v = $('#impText').value.trim(); if (!v) return toast('Cole o texto primeiro'); return importText(v, 'dados colados'); }
     case 'impCancel': UI.imp = null; return renderView();
-    case 'impGo': return doImport();
+    case 'impGo': return UI.imp.type === 'extrato' ? doImportExtrato() : doImport();
     case 'newCc': return ccModal();
     case 'editCc': return ccModal(S.costCenters.find(c => c.id === id));
     case 'newCat': return catModal();
@@ -1106,6 +1180,8 @@ document.addEventListener('change', async e => {
   if (t.id === 'impAll') { UI.imp.items.forEach(x => x.on = t.checked); return renderView(); }
   if (t.dataset.ion) { UI.imp.items[+t.dataset.ion].on = t.checked; return renderView(); }
   if (t.dataset.icat) { UI.imp.items[+t.dataset.icat].cat = t.value; }
+  if (t.id === 'extOpen') { UI.imp.useOpening = t.checked; return renderView(); }
+  if (t.dataset.icc && UI.imp.type === 'extrato') { UI.imp.items[+t.dataset.icc].cc = t.value; return; }
   if (t.dataset.icc) {
     // aplica o centro de custo a todas as parcelas da mesma compra
     const it = UI.imp.items[+t.dataset.icc], gk = x => [x.date, keyDesc(x.desc), x.insts].join('|');
