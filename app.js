@@ -168,6 +168,7 @@ function openModal(html, wide) {
   const bg = document.createElement('div'); bg.className = 'modal-bg'; bg.id = 'modal';
   bg.innerHTML = `<div class="modal ${wide ? 'wide' : ''}">${html}</div>`;
   bg.addEventListener('mousedown', e => { if (e.target === bg) closeModal(); });
+  bg.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', closeModal));
   document.body.appendChild(bg);
   return bg.firstElementChild;
 }
@@ -738,7 +739,7 @@ const outrosId = () => (S.categories.find(c => norm(c.name) === 'OUTROS') || S.c
 async function handleImportFile(file) {
   if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') return importPdf(file);
   if (/^image\//.test(file.type) || /\.(jpe?g|png|heic|webp)$/i.test(file.name))
-    return openModal(`<h2>Foto não é lida pelo app</h2><p>O app lê PDFs de fatura e extrato. Para foto ou print, envie para o Claude no chat: ele devolve os dados prontos para colar aqui.</p><div class="actions"><button class="btn btn-primary" onclick="closeModal()">Entendi</button></div>`);
+    return openModal(`<h2>Foto não é lida pelo app</h2><p>O app lê PDFs de fatura e extrato. Para foto ou print, envie para o Claude no chat: ele devolve os dados prontos para colar aqui.</p><div class="actions"><button class="btn btn-primary" data-close>Entendi</button></div>`);
   return importText(await file.text(), file.name);
 }
 /* ---------- PDF lido no próprio aparelho ---------- */
@@ -746,7 +747,7 @@ let pdfLib = null;
 function loadScript(src) { return new Promise((ok, err) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => err(new Error('não carregou ' + src)); document.head.appendChild(s); }); }
 async function getPdfLib() {
   if (!pdfLib) {
-    await loadScript('vendor/pdf.min.js'); await loadScript('pdfimport.js?v=11');
+    await loadScript('vendor/pdf.min.js'); await loadScript('pdfimport.js?v=12');
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js'; pdfLib = pdfjsLib;
   }
   return pdfLib;
@@ -777,7 +778,7 @@ async function importPdf(file) {
   const rows = await PDFIMP.extractRows(pdf);
   const doc = rows.length > 3 ? PDFIMP.toDoc(rows) : null;
   if (!doc || !doc.lancamentos.length)
-    return openModal(`<h2>Não encontrei lançamentos</h2><p>${rows.length > 3 ? 'Não reconheci o formato deste PDF.' : 'Este PDF parece ser uma imagem (digitalizado), sem texto.'} Envie para o Claude no chat: ele devolve os dados prontos para colar aqui.</p><div class="actions"><button class="btn btn-primary" onclick="closeModal()">Entendi</button></div>`);
+    return openModal(`<h2>Não encontrei lançamentos</h2><p>${rows.length > 3 ? 'Não reconheci o formato deste PDF.' : 'Este PDF parece ser uma imagem (digitalizado), sem texto.'} Envie para o Claude no chat: ele devolve os dados prontos para colar aqui.</p><div class="actions"><button class="btn btn-primary" data-close>Entendi</button></div>`);
   learnFromHistory(doc);
   return importDoc(doc, file.name);
 }

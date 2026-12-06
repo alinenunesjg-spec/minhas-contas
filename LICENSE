@@ -1,0 +1,20 @@
+Copyright (c) 2026 alinenunesjg-spec. Todos os direitos reservados.
+
+Este software ("Minhas Contas"), incluindo o código-fonte, o design, os textos
+e os demais arquivos deste repositório, é de propriedade exclusiva da autora.
+
+O código está visível publicamente apenas para que o aplicativo possa ser
+publicado. Isso NÃO concede nenhuma licença ou permissão. Sem autorização
+prévia e por escrito da autora, é proibido copiar, modificar, distribuir,
+publicar, sublicenciar, vender ou criar obras derivadas deste software, no
+todo ou em parte.
+
+O uso do aplicativo publicado em https://alinenunesjg-spec.github.io/minhas-contas/
+é permitido somente a pessoas autorizadas pela autora.
+
+Bibliotecas de terceiros na pasta vendor/ continuam sob as suas próprias
+licenças: Chart.js (MIT), jsPDF e jsPDF-AutoTable (MIT), SheetJS (Apache-2.0),
+PDF.js (Apache-2.0) e a fonte Manrope (SIL Open Font License 1.1).
+
+Proteção legal: Lei nº 9.609/1998 (Lei do Software) e Lei nº 9.610/1998
+(Direitos Autorais).
