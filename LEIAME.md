@@ -3,7 +3,7 @@
 Aplicativo para controlar cartões, adicionais, faturas, contas e receitas. Funciona offline no tablet.
 
 ## Segurança
-- Os dados ficam **somente no tablet**, criptografados (AES-256) com uma chave derivada da sua senha.
+- Os dados ficam no aparelho, criptografados (AES-256) com uma chave derivada da sua senha. Com a sincronização ligada, uma cópia (também criptografada) fica no seu repositório privado do GitHub.
 - A senha não é gravada em lugar nenhum. **Se você esquecer a senha, os dados não podem ser recuperados**, então faça backups.
 - O app bloqueia sozinho após alguns minutos sem uso (configurável em Ajustes).
 
@@ -17,11 +17,14 @@ Aplicativo para controlar cartões, adicionais, faturas, contas e receitas. Func
 2. Menu ⋮ → **Instalar app** (ou "Adicionar à tela inicial").
 3. Abra pelo ícone e crie sua senha no primeiro acesso.
 
-## Importar faturas
-1. Envie a fatura (PDF, foto ou CSV) para o Claude no chat.
-2. Ele devolve um arquivo `.json`; salve no tablet.
-3. No app: **Importar fatura** → escolha o arquivo → confira → Importar.
+## Importar faturas e extratos
+1. No app: **Importar** → escolha o **PDF** da fatura do cartão ou do extrato da conta, do jeito que o banco envia.
+2. Confira a lista (categorias já vêm sugeridas) e toque em **Importar**.
+3. Foto ou print: envie para o Claude no chat e cole aqui os dados que ele devolver.
 Parcelas futuras já entram nos meses certos. Importar de novo a mesma fatura não duplica nada.
+
+## Sincronização
+Ajustes → **Sincronização entre aparelhos**: com um repositório privado e um token do GitHub, tablet e computador ficam com os mesmos dados.
 
 ## Centros de custo
 Para separar os gastos de quem usa seus cartões (ex.: Eu, Irmã, Mãe). Edite os nomes em Ajustes.
