@@ -125,6 +125,8 @@ async function save() {
 /* ---------- consultas ---------- */
 const catById = id => S.categories.find(c => c.id === id) || { name: 'Sem categoria', color: '#9AA5A3' };
 const cardById = id => S.cards.find(c => c.id === id);
+/** Centro de custo padrão do portador (só se ainda existir). */
+const holderCc = h => (h && h.cc && S.costCenters.some(c => c.id === h.cc)) ? h.cc : '';
 const holderName = (card, hid) => { const h = card?.holders?.find(h => h.id === hid); return h ? h.name : ''; };
 const isCardTx = t => t.method === 'cartao' && t.card;
 const invKey = (cardId, ym) => cardId + '|' + ym;
@@ -575,8 +577,11 @@ function txModal(t, kind = 'despesa') {
     if (cc && card && isNew) { el('ccdue').value = invoiceDue(card, el('date').value || todayStr()); $('#dueHint').textContent = `Fatura de ${ymLabel(ymOf(el('ccdue').value))}`; }
   };
   el('method').onchange = sync; el('date').onchange = () => { if (isNew && el('method').value !== 'cartao') el('due').value = el('date').value; sync(); };
-  el('card').onchange = () => { el('holder').innerHTML = holderOptions(cardById(el('card').value)); sync(); };
-  sync();
+  // lançamento novo no cartão: o centro de custo acompanha o padrão do portador escolhido
+  const holderDefault = () => { if (!isNew || d.kind !== 'despesa') return; el('cc').value = holderCc(cardById(el('card').value)?.holders?.find(h => h.id === el('holder').value)) || S.costCenters[0].id; };
+  el('card').onchange = () => { el('holder').innerHTML = holderOptions(cardById(el('card').value)); holderDefault(); sync(); };
+  el('holder').onchange = holderDefault;
+  holderDefault(); sync();
   m.querySelectorAll('[data-close]').forEach(b => b.onclick = closeModal);
   m.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => txModal(null, b.dataset.kind));
   m.querySelector('[data-save]').onclick = async () => {
@@ -636,7 +641,7 @@ function vCartoes() {
     </div>
     <div class="card" style="margin-top:-14px;padding-top:24px;border-radius:0 0 18px 18px">
       ${c.limit ? `<div style="display:flex;justify-content:space-between;font-size:14px;margin-bottom:6px"><span>Limite usado <b class="num">${money(used)}</b></span><span class="hint">de ${money(c.limit)}</span></div><div class="bar"><i style="width:${pct}%;background:${pct > 85 ? 'var(--clay)' : 'var(--forest)'}"></i></div>` : `<div class="hint">Em aberto (todas as faturas): <b class="num">${money(used)}</b></div>`}
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:12px 0">${(c.holders || []).map(h => `<span class="chip">${esc(h.name)}${h.extra ? ' · adicional' : ''}${h.last4 ? ' · ' + esc(h.last4) : ''}</span>`).join('')}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:12px 0">${(c.holders || []).map(h => `<span class="chip">${esc(h.name)}${h.extra ? ' · adicional' : ''}${h.last4 ? ' · ' + esc(h.last4) : ''}${holderCc(h) ? ' · ' + esc(ccById(holderCc(h)).name) : ''}</span>`).join('')}</div>
       <button class="btn btn-ghost btn-sm" data-act="invoice" data-card="${c.id}" data-ym="${ym}">${ic('eye')}Ver faturas</button>
     </div></div>`;
   }).join('')}</div>` : `<div class="card empty" style="padding:50px">Nenhum cartão cadastrado ainda.<br><br><button class="btn btn-primary" data-act="newCard">${ic('plus')}Cadastrar primeiro cartão</button><p class="hint">Ou importe uma fatura: o cartão é criado automaticamente.</p></div>`}`;
@@ -661,12 +666,14 @@ function cardModal(c) {
       <div class="field"><label>Limite (R$)</label><input class="input" inputmode="decimal" name="limit" value="${moneyInput(d.limit)}"></div>
       <div class="field"><label>Cor</label><div class="swatches">${PALETTE.slice(0, 8).map(p => `<button type="button" data-color="${p}" class="${d.color === p ? 'on' : ''}" style="background:${p}"></button>`).join('')}</div></div>
     </form>
-    <h3 style="margin:22px 0 10px;color:var(--forest);font-size:16px">Portadores (titular e adicionais)</h3>
+    <h3 style="margin:22px 0 6px;color:var(--forest);font-size:16px">Portadores (titular e adicionais)</h3>
+    <p class="hint" style="margin:0 0 10px">Escolha o centro de custo padrão de cada portador: as compras dele já entram assim na importação e no lançamento novo. Você pode trocar em cada compra.</p>
     <div class="list holders" id="hl"></div>
     <button class="btn btn-ghost btn-sm" data-addh style="margin-top:8px">${ic('plus')}Adicionar adicional</button>
     <div class="actions">${!isNew ? `<button class="btn btn-ghost" data-del style="margin-right:auto;color:var(--clay)">${ic('trash')}Excluir cartão</button>` : ''}<button class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary" data-save>${ic('check')}Salvar</button></div>`);
   const drawH = () => {
-    m.querySelector('#hl').innerHTML = d.holders.map((h, i) => `<div class="row"><input class="input" data-hn="${i}" value="${esc(h.name)}" placeholder="${h.extra ? 'Nome do adicional' : 'Nome do titular'}" style="flex:2"><input class="input" data-hl="${i}" value="${esc(h.last4 || '')}" placeholder="Final" maxlength="4" inputmode="numeric" style="flex:1;max-width:110px"><span class="chip">${h.extra ? 'Adicional' : 'Titular'}</span>${h.extra ? `<button class="icon-btn" data-rmh="${i}">${ic('trash')}</button>` : '<span style="width:40px"></span>'}</div>`).join('');
+    m.querySelector('#hl').innerHTML = d.holders.map((h, i) => `<div class="row" style="flex-wrap:wrap"><input class="input" data-hn="${i}" value="${esc(h.name)}" placeholder="${h.extra ? 'Nome do adicional' : 'Nome do titular'}" style="flex:2;min-width:140px"><input class="input" data-hl="${i}" value="${esc(h.last4 || '')}" placeholder="Final" maxlength="4" inputmode="numeric" style="flex:1;max-width:110px"><select class="input" data-hcc="${i}" title="Centro de custo padrão" style="flex:1;min-width:140px"><option value="">Sem padrão</option>${S.costCenters.map(c => `<option value="${c.id}" ${h.cc === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select><span class="chip">${h.extra ? 'Adicional' : 'Titular'}</span>${h.extra ? `<button class="icon-btn" data-rmh="${i}">${ic('trash')}</button>` : '<span style="width:40px"></span>'}</div>`).join('');
+    m.querySelectorAll('[data-hcc]').forEach(x => x.onchange = () => { d.holders[x.dataset.hcc].cc = x.value || undefined; });
     m.querySelectorAll('[data-hn]').forEach(x => x.oninput = () => d.holders[x.dataset.hn].name = x.value);
     m.querySelectorAll('[data-hl]').forEach(x => x.oninput = () => d.holders[x.dataset.hl].last4 = x.value.trim());
     m.querySelectorAll('[data-rmh]').forEach(x => x.onclick = async () => {
@@ -747,7 +754,7 @@ let pdfLib = null;
 function loadScript(src) { return new Promise((ok, err) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => err(new Error('não carregou ' + src)); document.head.appendChild(s); }); }
 async function getPdfLib() {
   if (!pdfLib) {
-    await loadScript('vendor/pdf.min.js'); await loadScript('pdfimport.js?v=14');
+    await loadScript('vendor/pdf.min.js'); await loadScript('pdfimport.js?v=15');
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js'; pdfLib = pdfjsLib;
   }
   return pdfLib;
@@ -933,6 +940,11 @@ function classifyImport() {
     // mesma compra já no app (esta ou outra parcela): mantém o centro de custo e a categoria que você escolheu
     const sib = ex || (card && it.insts > 1 && S.tx.find(t => t.card === card.id && t.insts === it.insts && t.date === it.date && keyDesc(t.desc) === keyDesc(it.desc)));
     if (sib && !it.ccTouched && sib.cc) it.cc = sib.cc;
+    else if (!it.ccTouched && !it.ccName) {
+      // compra nova sem centro de custo no arquivo nem no histórico: usa o padrão do portador do cartão
+      const h = card && ((it.holderLast4 && card.holders.find(h => h.last4 === it.holderLast4)) || (it.holderName && card.holders.find(h => norm(h.name) === norm(it.holderName))));
+      it.cc = holderCc(h) || S.costCenters[0].id;
+    }
     if (sib && !it.catTouched && sib.cat) it.cat = sib.cat;
     it.st = !ex ? 'novo' : (Math.abs(ex.amount - it.amount) > 0.005 || ex.due !== it.due || ex.cc !== it.cc || ex.cat !== it.cat ? 'atualizar' : 'igual');
     it.on = it.st !== 'igual';

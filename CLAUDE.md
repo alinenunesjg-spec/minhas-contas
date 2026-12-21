@@ -41,7 +41,7 @@ Sem handlers inline (`onclick=`): a CSP bloqueia. Use `data-act` no handler glob
 ```
 { v, settings:{autoLock, hideOnOpen, lastBackup, sync:{owner,repo,token}},
   categories:[{id,name,color,kind}], costCenters:[{id,name,color}],
-  cards:[{id,name,bank,brand,last4,closingDay,dueDay,limit,color,holders:[{id,name,last4,extra}]}],
+  cards:[{id,name,bank,brand,last4,closingDay,dueDay,limit,color,holders:[{id,name,last4,extra,cc}]}],
   tx:[{id,kind:'despesa'|'receita',desc,amount,date,due,cat,cc,
        method:'cartao'|'pix'|'boleto'|'debito'|'dinheiro'|'transferencia',
        card,holder,inst,insts,group,paid,paidOn,notes,src:'manual'|'import'|'extrato'}],
@@ -59,6 +59,7 @@ Sem handlers inline (`onclick=`): a CSP bloqueia. Use `data-act` no handler glob
 - **JSON colado/arquivo**: `formato: "minhas-contas/fatura"` (cartao, fatura{vencimento,total}, lancamentos[data,descricao,valor,categoria,portador,final,parcela,parcelas,centro_custo,vencimento]) ou `formato: "minhas-contas/extrato"` (conta, periodo{de,ate}, saldo_inicial, lancamentos[data,descricao,valor(negativo=saída),tipo despesa|receita|fatura|ignorar,categoria,centro_custo,forma,cartao_final,fatura_vencimento,agendado,obs]).
 - **CSV**: `data;descricao;valor;categoria;portador;parcela;parcelas;centro_custo;vencimento`.
 - Parcelas (v13): o JSON colado também gera as parcelas futuras que faltam (marcadas "futura" na prévia). Na prévia, trocar centro de custo ou categoria de uma parcela muda todas as parcelas da compra (inclusive as já lançadas no app). Parcela de compra que já existe no app herda o centro de custo e a categoria de lá (a escolha da usuária vence o que vier no arquivo). Compra = mesmo cartão + data da compra + descrição (`keyDesc`) + total de parcelas.
+- Centro de custo padrão do portador (v15): `holders[].cc`, escolhido em Cartões → editar cartão. Ordem na importação: escolha na prévia > mesma compra já no app > histórico pela descrição (`learnFromHistory`) ou `centro_custo` do arquivo > padrão do portador > primeiro centro (Eu). No lançamento novo, trocar o portador põe o padrão dele.
 - Portador ≠ centro de custo: a irmã às vezes usa o cartão da usuária ou o da mãe; o centro de custo diz quem paga.
 - Sem duplicar: fatura usa a chave cartão|data|descrição|parcela; extrato faz baixa em conta já lançada (mesmo valor, ±7 dias), marca fatura paga e ignora o que já foi importado.
 - Foto/print não é lido pelo app: a usuária manda para o Claude, que devolve o JSON para colar.
