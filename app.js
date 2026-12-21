@@ -754,7 +754,7 @@ let pdfLib = null;
 function loadScript(src) { return new Promise((ok, err) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => err(new Error('não carregou ' + src)); document.head.appendChild(s); }); }
 async function getPdfLib() {
   if (!pdfLib) {
-    await loadScript('vendor/pdf.min.js'); await loadScript('pdfimport.js?v=15');
+    await loadScript('vendor/pdf.min.js'); await loadScript('pdfimport.js?v=16');
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js'; pdfLib = pdfjsLib;
   }
   return pdfLib;
@@ -799,8 +799,14 @@ function learnFromHistory(doc) {
     const k = keyDesc(x.descricao), t = byKey.get(kind + k) || (k.length >= 10 && byPre.get(kind + k.slice(0, 10)));
     if (!t) continue;
     const cat = S.categories.find(c => c.id === t.cat), cc = S.costCenters.find(c => c.id === t.cc);
-    if (cat) x.categoria = cat.name; if (cc) x.centro_custo = cc.name;
+    if (cat) x.categoria = cat.name; if (cc) { x.centro_custo = cc.name; x.cc_hist = true; }
     if (t.notes && !x.obs) x.obs = t.notes;
+  }
+  // nome escrito no PDF ao lado da compra (ex.: "ALINE", "IRMÃ", "MÃE"): vale mais que o histórico
+  for (const x of doc.lancamentos) {
+    if (!x.anotacao) continue;
+    const cc = S.costCenters.find(c => norm(c.name) === norm(x.anotacao)) || (x.anotacao_titular ? (S.costCenters.find(c => norm(c.name) === 'EU') || S.costCenters[0]) : null);
+    if (cc) { x.centro_custo = cc.name; delete x.cc_hist; }
   }
   if (doc.formato === 'minhas-contas/extrato') for (const x of doc.lancamentos) {
     if (x.tipo !== 'fatura' || x.cartao_final) continue;
@@ -826,7 +832,7 @@ function importDoc(doc, name) {
     const date = parseDate(x.data || x.date), insts = Math.max(1, +(x.parcelas || x.totalParcelas || 1)), inst = Math.max(1, +(x.parcela || 1));
     const cat = findCat(x.categoria);
     const ccName = x.centro_custo ?? x.centroCusto ?? x.centro ?? '';
-    return { i, on: true, ccName, cc: (findCc(ccName) || S.costCenters[0]).id, date, desc: String(x.descricao || x.desc || '').trim(), amount: parseMoney(x.valor ?? x.amount), cat: cat ? cat.id : outrosId(), catName: x.categoria || '', holderName: x.portador || '', holderLast4: String(x.final || '').trim(), inst, insts, due0: parseDate(x.vencimento || x.due || ''), kind: parseMoney(x.valor ?? x.amount) < 0 ? 'credito' : 'despesa' };
+    return { i, on: true, ccName, ccHist: !!x.cc_hist, cc: (findCc(ccName) || S.costCenters[0]).id, date, desc: String(x.descricao || x.desc || '').trim(), amount: parseMoney(x.valor ?? x.amount), cat: cat ? cat.id : outrosId(), catName: x.categoria || '', holderName: x.portador || '', holderLast4: String(x.final || '').trim(), inst, insts, due0: parseDate(x.vencimento || x.due || ''), kind: parseMoney(x.valor ?? x.amount) < 0 ? 'credito' : 'despesa' };
   }).filter(x => x.date && x.desc);
   if (!items.length) return toast('Nenhum lançamento encontrado no arquivo.');
   items.forEach(it => { if (it.ccName && !findCc(it.ccName)) it.cc = findCc(it.ccName, true).id; });
@@ -940,11 +946,12 @@ function classifyImport() {
     // mesma compra já no app (esta ou outra parcela): mantém o centro de custo e a categoria que você escolheu
     const sib = ex || (card && it.insts > 1 && S.tx.find(t => t.card === card.id && t.insts === it.insts && t.date === it.date && keyDesc(t.desc) === keyDesc(it.desc)));
     if (sib && !it.ccTouched && sib.cc) it.cc = sib.cc;
-    else if (!it.ccTouched && !it.ccName) {
+    else if (!it.ccTouched && (!it.ccName || it.ccHist)) {
       // compra nova sem centro de custo no arquivo nem no histórico: usa o padrão do portador do cartão
       const h = card && ((it.holderLast4 && card.holders.find(h => h.last4 === it.holderLast4)) || (it.holderName && card.holders.find(h => norm(h.name) === norm(it.holderName))));
-      it.cc = holderCc(h) || S.costCenters[0].id;
-    }
+      it.cc = (imp.defCc && S.costCenters.some(c => c.id === imp.defCc) ? imp.defCc : '') || (it.ccHist && findCc(it.ccName) ? findCc(it.ccName).id : '') || holderCc(h) || S.costCenters[0].id;
+      it.ccDef = true;
+    } else it.ccDef = false;
     if (sib && !it.catTouched && sib.cat) it.cat = sib.cat;
     it.st = !ex ? 'novo' : (Math.abs(ex.amount - it.amount) > 0.005 || ex.due !== it.due || ex.cc !== it.cc || ex.cat !== it.cat ? 'atualizar' : 'igual');
     it.on = it.st !== 'igual';
@@ -961,6 +968,7 @@ function importPreview() {
       <div class="field"><label>Fatura</label><div style="padding:12px 0;font-weight:700">${imp.invDue ? `Vence ${fmtDate(imp.invDue)} · ` : ''}<span class="num">${money(imp.invTotal ?? tot)}</span></div></div>
     </div>
     <div class="hint">${counts.novo} novo(s) · ${counts.atualizar} para atualizar · ${counts.igual} já importado(s) (desmarcados)</div>
+    ${imp.items.some(x => x.ccDef) ? `<label style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px"><span>Compras ${imp.doc.origem === 'pdf' ? 'sem nome escrito no PDF' : 'sem centro de custo definido'} (${imp.items.filter(x => x.ccDef && x.due === (imp.invDue || x.due)).length} desta fatura) vão para:</span><select class="input" id="impDefCc" style="min-height:38px;padding:4px 8px;width:auto"><option value="">Automático (loja já vista ou padrão do portador)</option>${S.costCenters.map(c => `<option value="${c.id}" ${imp.defCc === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}
     ${imp.items.some(x => x.insts > 1) ? '<div class="hint" style="margin-top:6px">Compra parcelada: ao trocar o centro de custo ou a categoria de uma parcela, todas as parcelas da compra mudam juntas (as desta fatura, as já lançadas e as futuras).</div>' : ''}
     ${imp.invDue ? `<label style="display:flex;gap:10px;align-items:center;margin-top:10px"><input type="checkbox" id="impPaid" ${imp.markPaid ? 'checked' : ''} style="width:20px;height:20px"> Marcar esta fatura como já paga</label>` : ''}
   </div>
@@ -1479,6 +1487,7 @@ document.addEventListener('change', async e => {
   if (t.id === 'autoLock') { S.settings.autoLock = +t.value; await save(); return toast('Preferência salva'); }
   if (t.id === 'impCard') { UI.imp.cardId = t.value; classifyImport(); return renderView(); }
   if (t.id === 'impPaid') { UI.imp.markPaid = t.checked; return renderView(); }
+  if (t.id === 'impDefCc') { UI.imp.defCc = t.value; classifyImport(); return renderView(); }
   if (t.id === 'impAll') { UI.imp.items.forEach(x => x.on = t.checked); return renderView(); }
   if (t.dataset.ion) { UI.imp.items[+t.dataset.ion].on = t.checked; return renderView(); }
   if (t.dataset.icat && UI.imp.type === 'extrato') { UI.imp.items[+t.dataset.icat].cat = t.value; return; }
