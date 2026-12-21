@@ -54,12 +54,13 @@
 
   /* Dicas de categoria: palavras que aparecem na descrição ou na linha de baixo (Itaú mostra o ramo da loja). */
   const HINTS = [
+    [/MERCADO ?LIVRE|MAGALU|MAGAZINE ?LU|AMERICANAS|SHOPEE|TIKTOK|ALIEXPRESS/, 'Compras diversas'],
     [/POSTO|COMBUST|SHELL|IPIRANGA|PETROBRAS|\bBR\b.*DISTRIB|ESTACIONA|UBER|99 ?APP|99POP|PEDAGIO|SEM PARAR|VEICULO|AUTO ?PECA/, 'Transporte/Combustível'],
     [/FARMA|DROGA|PAGUE MENOS|RAIA|PANVEL|SAUDE|HOSPITAL|CLINICA|LABORAT|ODONTO|MEDIC|OTICA/, 'Saúde/Farmácia'],
     [/SUPERMERC|MERCADO|ATACAD|ASSAI|CARREFOUR|ATAKAREJO|HIPER|HORTIFRUT|PADARIA|ACOUGUE/, 'Mercado'],
     [/RESTAUR|LANCH|IFOOD|PIZZ|BURGER|LANCHONETE|CAFE|SORVET|ALIMENTA|BAR\b|CHURRASC|DELIVERY/, 'Alimentação'],
     [/VESTU|MODA|CALCAD|RENNER|RIACHUELO|C ?& ?A\b|HERING|ZARA|SHEIN|TENIS|ROUPA|BOUTIQUE/, 'Vestuário'],
-    [/NETFLIX|SPOTIFY|DISNEY|PRIME VIDEO|AMAZON PRIME|HBO|MAX\b|GLOBOPLAY|YOUTUBE|DEEZER|APPLE\.COM|GOOGLE ?PLAY|ICLOUD|ASSINAT|PARAMOUNT|CLAUDE|OPENAI|CHATGPT/, 'Assinaturas'],
+    [/NETFLIX|SPOTIFY|DISNEY|PRIME VIDEO|AMAZON PRIME|HBO|MAX\b|GLOBOPLAY|YOUTUBE|DEEZER|APPLE ?\.? ?COM|GOOGLE ?PLAY|ICLOUD|ASSINAT|PARAMOUNT|CLAUDE|OPENAI|CHATGPT/, 'Assinaturas'],
     [/VIVO|CLARO|\bTIM\b|\bOI\b|COELBA|NEOENERGIA|ENERGIA|EMBASA|SANEAMENTO|AGUA|INTERNET|TELEFON|ENEL|CEMIG|SABESP|LIGHT\b|NET\b/, 'Contas (luz, água, internet)'],
     [/ESCOLA|COLEGIO|FACULD|CURSO|UNIVERSI|LIVRARIA|EDUCA|MENSALIDADE ESC/, 'Educação'],
     [/CINEMA|INGRESSO|SHOW|TEATRO|LAZER|DIVERS|HOBBY|LOTERI|CAIXA ECONOMICA|PARQUE|CLUBE/, 'Lazer'],
@@ -199,7 +200,66 @@
     return { formato: 'minhas-contas/extrato', versao: 1, origem: 'pdf', conta: { banco: [bank, contaM ? 'Conta ' + contaM[1] : ''].filter(Boolean).join(' - ') }, periodo: { de: de || (lanc[0] || {}).data, ate }, saldo_inicial: before ? before.v : null, lancamentos: lanc };
   }
 
-  function toDoc(rows) { return kindOf(rows) === 'extrato' ? parseExtrato(rows) : parseFatura(rows); }
-  const api = { extractRows, toDoc, parseFatura, parseExtrato, kindOf, title };
+  /* ---------- FATURA SANTANDER (detalhamento em duas colunas lado a lado) ---------- */
+  const isSantander = rows => { const T = full(rows); return /SANTANDER/.test(T) && /DETALHAMENTO DA FATURA/.test(T); };
+  function parseSantander(rows) {
+    const T = full(rows);
+    // cabeçalho: "Total a Pagar  Vencimento  Seu limite é" e, na linha de baixo, os valores
+    let due = '', total, limit;
+    const hi = rows.findIndex(r => /TOTAL A PAGAR/.test(r.text) && /VENCIMENTO/.test(r.text));
+    if (hi >= 0) for (const r of rows.slice(hi + 1, hi + 4)) {
+      const d = r.t.find(x => DMY.test(x.s) && x.s.length === 10), ms = r.t.filter(x => MONEY.test(x.s));
+      if (d && ms.length) { due = isoBR(d.s); total = money(ms[0].s); if (ms.length > 1) limit = money(ms[ms.length - 1].s); break; }
+    }
+    if (!due) due = isoBR((T.match(/VENCIMENTO[^\d\n]{0,30}(\d{2}\/\d{2}\/\d{4})/) || [])[1] || '');
+    const per = T.match(/ESTA FATURA[^\n]*?(\d{2})\/(\d{2})\/\d{2,4} A (\d{2})\/(\d{2})\/\d{2,4}/);
+    const tit = T.match(/^@?\s*([A-Z ]+?) - \d{4} X{4} X{4} (\d{4})$/m);
+    const prod = T.match(/CARTAO (SANTANDER[A-Z ]*)\n?(MASTERCARD|VISA|ELO|AMEX|AMERICAN EXPRESS)?/);
+    const last4 = tit ? tit[2] : '';
+    const dy = due ? +due.slice(0, 4) : new Date().getFullYear(), dmo = due ? +due.slice(5, 7) : new Date().getMonth() + 1;
+    const yearFor = mo => mo > dmo + 1 ? dy - 1 : dy;
+    // lê cada página do detalhamento coluna por coluna (esquerda inteira, depois direita)
+    const start = rows.findIndex(r => /DETALHAMENTO DA FATURA/.test(r.text));
+    const pages = [...new Set(rows.slice(start).map(r => r.page))];
+    const out = []; let holder = tit ? title(tit[1]) : '', final = last4;
+    for (const pg of pages) {
+      const pr = rows.filter((r, i) => r.page === pg && i > start);
+      for (const side of [0, 1]) {
+        let credits = false;
+        for (const r of pr) {
+          const t = r.t.filter(x => side ? x.x >= 296 : x.x < 296); if (!t.length) continue;
+          const tx = N(t.map(x => x.s).join(' '));
+          if (/^RESUMO DA FATURA|^SALDO TOTAL CONSOLIDADO/.test(tx)) break;
+          const h = tx.match(/^(@)?\s*([A-Z ]+?) - \d{4} X{4} X{4} (\d{4})$/);
+          if (h) { holder = title(h[2]) + (h[1] ? ' (virtual)' : ''); final = h[3]; continue; }
+          if (/^PAGAMENTO E DEMAIS CREDITOS/.test(tx)) { credits = true; continue; }
+          if (/^(PARCELAMENTOS|DESPESAS)$/.test(tx)) { credits = false; continue; }
+          let k = 0; while (k < t.length && /^[@\d]$/.test(t[k].s)) k++;   // ícone do cartão antes da data
+          const m = t[k] && t[k].s.match(/^(\d{2})\/(\d{2})\s*(.*)$/); if (!m) continue;
+          const desc = m[3] ? [m[3]] : []; let inst = 1, insts = 1, val = null;
+          for (let j = k + 1; j < t.length; j++) {
+            const s = t[j].s;
+            if (MONEY.test(s)) { val = money(s); break; }
+            const p = s.match(/^(\d{1,2})\/(\d{1,2})$/);
+            if (p && desc.length && +p[2] > 1 && +p[1] <= +p[2]) { inst = +p[1]; insts = +p[2]; continue; }
+            desc.push(s);
+          }
+          const ds = desc.join(' ').replace(/\s+/g, ' ').trim();
+          if (val === null || !ds || +m[2] < 1 || +m[2] > 12) continue;
+          if (credits && val < 0 && /PAGAMENTO|PAGTO/.test(N(ds))) continue;   // pagamento da fatura anterior
+          out.push({ data: iso(+m[1], +m[2], yearFor(+m[2])), descricao: title(ds), valor: val, parcela: inst, parcelas: insts, portador: holder, final, categoria: hintCat(ds), vencimento: due });
+        }
+      }
+    }
+    return {
+      formato: 'minhas-contas/fatura', versao: 1, origem: 'pdf',
+      cartao: { nome: prod ? title(prod[1]).replace(/\b(\p{L}{2})\b/gu, (w, a) => /^Sx$/.test(a) ? 'SX' : a) + (prod[2] ? ' ' + title(prod[2]) : '') : 'Santander', banco: 'Santander', bandeira: prod && prod[2] ? title(prod[2]) : undefined, final: last4, titular: tit ? title(tit[1]) : '', fechamento: per ? +per[3] : undefined, vencimento: due ? +due.slice(8) : undefined, limite: limit },
+      fatura: { vencimento: due, total },
+      lancamentos: out
+    };
+  }
+
+  function toDoc(rows) { return kindOf(rows) === 'extrato' ? parseExtrato(rows) : isSantander(rows) ? parseSantander(rows) : parseFatura(rows); }
+  const api = { extractRows, toDoc, parseFatura, parseSantander, parseExtrato, kindOf, title };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PDFIMP = api;
 })(typeof self !== 'undefined' ? self : this);

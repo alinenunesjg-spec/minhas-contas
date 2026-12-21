@@ -53,7 +53,8 @@ Sem handlers inline (`onclick=`): a CSP bloqueia. Use `data-act` no handler glob
 - Saldo inicial do mês: informado em `openings` ou transportado do mês anterior.
 
 ## Importação (tela Importar)
-- **PDF** (`importPdf` → `PDFIMP.extractRows` → `PDFIMP.toDoc`): reconhece fatura de cartão ou extrato; pede senha de PDF protegido; gera parcelas futuras pela seção "próximas faturas". Testado com Itaú (fatura e extrato de conta). Outros bancos podem precisar de ajuste no `pdfimport.js`.
+- **PDF** (`importPdf` → `PDFIMP.extractRows` → `PDFIMP.toDoc`): reconhece fatura de cartão ou extrato; pede senha de PDF protegido; gera parcelas futuras pela seção "próximas faturas". Testado com Itaú (fatura e extrato de conta) e Santander (fatura). Outros bancos podem precisar de ajuste no `pdfimport.js`.
+- Santander (v14, `parseSantander`): o detalhamento vem em duas colunas lado a lado; lê cada página coluna por coluna (corte em x=296). Portador pela linha `NOME - 5201 XXXX XXXX 1234` (`@` na frente = cartão virtual). Ignora "Pagamento de fatura". O total da fatura é o "Total a Pagar" (já desconta pagamentos adiantados), por isso pode ser menor que a soma das compras.
 - `learnFromHistory(doc)`: mesma descrição já lançada antes → mesma categoria, centro de custo e observação.
 - **JSON colado/arquivo**: `formato: "minhas-contas/fatura"` (cartao, fatura{vencimento,total}, lancamentos[data,descricao,valor,categoria,portador,final,parcela,parcelas,centro_custo,vencimento]) ou `formato: "minhas-contas/extrato"` (conta, periodo{de,ate}, saldo_inicial, lancamentos[data,descricao,valor(negativo=saída),tipo despesa|receita|fatura|ignorar,categoria,centro_custo,forma,cartao_final,fatura_vencimento,agendado,obs]).
 - **CSV**: `data;descricao;valor;categoria;portador;parcela;parcelas;centro_custo;vencimento`.

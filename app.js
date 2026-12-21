@@ -747,7 +747,7 @@ let pdfLib = null;
 function loadScript(src) { return new Promise((ok, err) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => err(new Error('não carregou ' + src)); document.head.appendChild(s); }); }
 async function getPdfLib() {
   if (!pdfLib) {
-    await loadScript('vendor/pdf.min.js'); await loadScript('pdfimport.js?v=13');
+    await loadScript('vendor/pdf.min.js'); await loadScript('pdfimport.js?v=14');
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js'; pdfLib = pdfjsLib;
   }
   return pdfLib;
