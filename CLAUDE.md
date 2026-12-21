@@ -57,6 +57,8 @@ Sem handlers inline (`onclick=`): a CSP bloqueia. Use `data-act` no handler glob
 - `learnFromHistory(doc)`: mesma descrição já lançada antes → mesma categoria, centro de custo e observação.
 - **JSON colado/arquivo**: `formato: "minhas-contas/fatura"` (cartao, fatura{vencimento,total}, lancamentos[data,descricao,valor,categoria,portador,final,parcela,parcelas,centro_custo,vencimento]) ou `formato: "minhas-contas/extrato"` (conta, periodo{de,ate}, saldo_inicial, lancamentos[data,descricao,valor(negativo=saída),tipo despesa|receita|fatura|ignorar,categoria,centro_custo,forma,cartao_final,fatura_vencimento,agendado,obs]).
 - **CSV**: `data;descricao;valor;categoria;portador;parcela;parcelas;centro_custo;vencimento`.
+- Parcelas (v13): o JSON colado também gera as parcelas futuras que faltam (marcadas "futura" na prévia). Na prévia, trocar centro de custo ou categoria de uma parcela muda todas as parcelas da compra (inclusive as já lançadas no app). Parcela de compra que já existe no app herda o centro de custo e a categoria de lá (a escolha da usuária vence o que vier no arquivo). Compra = mesmo cartão + data da compra + descrição (`keyDesc`) + total de parcelas.
+- Portador ≠ centro de custo: a irmã às vezes usa o cartão da usuária ou o da mãe; o centro de custo diz quem paga.
 - Sem duplicar: fatura usa a chave cartão|data|descrição|parcela; extrato faz baixa em conta já lançada (mesmo valor, ±7 dias), marca fatura paga e ignora o que já foi importado.
 - Foto/print não é lido pelo app: a usuária manda para o Claude, que devolve o JSON para colar.
 
